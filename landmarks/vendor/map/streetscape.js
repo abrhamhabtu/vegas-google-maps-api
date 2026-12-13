@@ -86,7 +86,7 @@ export function buildStreetscape(g, engine, lampSpots) {
         }
         return m;
     };
-    const nameGeo = new THREE.PlaneGeometry(3.3, 0.46);
+    const nameGeo = new THREE.PlaneGeometry(4.25, 0.6);
     for (const [k, b] of byChunk){
         const c = chunks.get(k);
         if (b.arms.length) {
@@ -113,16 +113,45 @@ export function buildStreetscape(g, engine, lampSpots) {
             c.group.add(inst);
         }
     }
-    const lampGeo = new THREE.CircleGeometry(0.125, 10);
+    // A soft lens halo shares the same instanced geometry and simulation
+    // clock as the active LED. No extra lights or per-head draw calls.
+    const lens = document.createElement('canvas');
+    lens.width = lens.height = 64;
+    const ctx = lens.getContext('2d');
+    const glow = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    for (const [r, a] of [[0, 1], [0.26, 1], [0.31, 0.46], [0.53, 0.14], [1, 0]]) {
+        glow.addColorStop(r, 'rgba(255,255,255,' + a + ')');
+    }
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 64, 64);
+    const lampGeo = new THREE.PlaneGeometry(1.06, 1.06);
     const lamps = new THREE.InstancedMesh(lampGeo, new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(lens),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
         toneMapped: false,
         fog: true
     }), Math.max(1, heads.length));
     lamps.frustumCulled = false;
     lamps.count = 0;
-    const red = new THREE.Color(3.4, 0.2, 0.08), amber = new THREE.Color(3.6, 2.0, 0.1), green = new THREE.Color(0.12, 3.2, 1.3);
+    // Only protected indications need a stencil. Share one texture and
+    // rotate in the lens plane for the opposite direction.
+    const arrow = document.createElement('canvas');
+    arrow.width = arrow.height = 128;
+    const led = arrow.getContext('2d');
+    led.fillStyle = led.shadowColor = 'white';
+    led.shadowBlur = 8;
+    led.fill(new Path2D('M44 64 L62 48 L62 58 L83 58 L83 70 L62 70 L62 80 Z'));
+    const turnMaterial = lamps.material.clone();
+    turnMaterial.map = new THREE.CanvasTexture(arrow);
+    const arrows = new THREE.InstancedMesh(lampGeo, turnMaterial, Math.max(1, heads.filter(h => h.turn).length));
+    arrows.frustumCulled = false;
+    arrows.count = 0;
+    const reverse = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);
+    const red = new THREE.Color(3.4, 0.035, 0.014), amber = new THREE.Color(3.6, 2.0, 0.1), green = new THREE.Color(0.01, 3.2, 0.48);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const setHead = (h, t, slot)=>{
+    const setHead = (h, t)=>{
         const st = signalState(h.i, t);
         let c = red, dy = LENS_Y;
         if (st.phase >= 0 && st.state !== 'red') {
@@ -139,8 +168,11 @@ export function buildStreetscape(g, engine, lampSpots) {
         }
         q.setFromAxisAngle(up, h.yaw);
         pos.set(h.x + Math.sin(h.yaw) * 0.125, h.y + dy, h.z + Math.cos(h.yaw) * 0.125);
-        lamps.setMatrixAt(slot, m.compose(pos, q, s1));
-        lamps.setColorAt(slot, c);
+        const batch = h.turn && c !== red ? arrows : lamps;
+        if (batch === arrows && h.turn === 'right') q.multiply(reverse);
+        const slot = batch.count++;
+        batch.setMatrixAt(slot, m.compose(pos, q, s1));
+        batch.setColorAt(slot, c);
     };
     const postGeo = new Soup();
     box(postGeo, 0, 0, 0.2, 0.2, 0, 9.4, 0);
@@ -217,12 +249,12 @@ export function buildStreetscape(g, engine, lampSpots) {
         c.group.visible = false;
         out.add(c.group);
     }
-    out.add(lamps);
+    out.add(lamps, arrows);
     let last = -1, lastX = Infinity, lastZ = Infinity, wasLow = false;
     const near = [];
     engine.updaters.push((f)=>{
         const cam = engine.camera.position, low = cam.y < (lamps.visible ? SHOW_BELOW * 1.12 : SHOW_BELOW * 0.9);
-        lamps.visible = low;
+        arrows.visible = lamps.visible = low;
         if (!low) {
             if (wasLow) for (const c of chunks.values())c.group.visible = false;
             wasLow = false;
@@ -240,10 +272,12 @@ export function buildStreetscape(g, engine, lampSpots) {
             c.group.visible = d < R;
             if (c.group.visible) near.push(...c.signals);
         }
-        lamps.count = near.length;
-        near.forEach((h, slot)=>setHead(h, f.t, slot));
-        lamps.instanceMatrix.needsUpdate = true;
-        if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
+        lamps.count = arrows.count = 0;
+        for (const h of near) setHead(h, f.t);
+        for (const batch of [lamps, arrows]) {
+            batch.instanceMatrix.needsUpdate = true;
+            if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+        }
         return false;
     });
     engine.animate(lamps, ()=>{}, new THREE.Sphere(new THREE.Vector3(0, 0, 0), 9000));

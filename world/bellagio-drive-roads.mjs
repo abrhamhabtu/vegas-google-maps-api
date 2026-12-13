@@ -1,3 +1,4 @@
+import { onlyTextPolys } from './resort-drive-kit.mjs';
 import clipper from '../landmarks/vendor/clipper/clipper.mjs';
 import { arrowMarking, dashRuns, zebraBars } from './road-visuals.mjs';
 import { finishCaesarsDrivePavement } from './caesars-drive-roads.mjs';
@@ -289,33 +290,6 @@ function arrowPolysWorld(cx, cz, hx, hz, movements, laneW = 3.2) {
 }
 
 // Crisp vector polygon strokes for pavement "ONLY" text (oriented facing oncoming driver).
-function onlyTextPolys(cx, cz, hx, hz, scale = 0.58) {
-  const strokes = {
-    O: [[[-0.32, 0.78], [0.32, 0.78], [0.32, -0.78], [-0.32, -0.78], [-0.32, 0.78]]],
-    N: [[[-0.32, -0.78], [-0.32, 0.78], [0.32, -0.78], [0.32, 0.78]]],
-    L: [[[-0.30, 0.78], [-0.30, -0.78], [0.32, -0.78]]],
-    Y: [[[-0.34, 0.78], [0, 0.05], [0.34, 0.78]], [[0, 0.05], [0, -0.78]]],
-  };
-  const nx = -hz, nz = hx;
-  const letters = ['O', 'N', 'L', 'Y'];
-  const spacing = 0.92 * scale;
-  const startU = -((letters.length - 1) * spacing) / 2;
-  const polys = [];
-  for (let i = 0; i < letters.length; i++) {
-    const uOff = startU + i * spacing;
-    for (const line of strokes[letters[i]]) {
-      const worldPts = line.map(([u, v]) => {
-        const uu = uOff + u * scale;
-        const vv = v * scale * 1.15;
-        return [cx + nx * uu + hx * vv, cz + nz * uu + hz * vv];
-      });
-      const r = ribbonRing(worldPts, 0.095 * scale);
-      if (r.length >= 3) polys.push(toClipRing(r));
-    }
-  }
-  return polys;
-}
-
 // Build chevron-hatched painted gore triangle between two diverging edge polylines.
 function buildChevronGore(edgeA, edgeB, stripeSpacing = 2.6, halfW = 0.085) {
   const polys = [];
@@ -911,7 +885,7 @@ export function finishBellagioDrivePavement(layers) {
       const nxO = -pOnly.hz, nzO = pOnly.hx;
       const nxF = -pFar.hz, nzF = pFar.hx;
       laneWhitePolys.push(...arrowPolysWorld(pNear.x + nxN * laneOff, pNear.z + nzN * laneOff, pNear.hx, pNear.hz, ['left'], 3.1));
-      laneWhitePolys.push(...onlyTextPolys(pOnly.x + nxO * laneOff, pOnly.z + nzO * laneOff, pOnly.hx, pOnly.hz, 0.56));
+      laneWhitePolys.push(...onlyTextPolys(pOnly.x + nxO * laneOff, pOnly.z + nzO * laneOff, pOnly.hx, pOnly.hz, 0.6));
       laneWhitePolys.push(...arrowPolysWorld(pFar.x + nxF * laneOff, pFar.z + nzF * laneOff, pFar.hx, pFar.hz, ['left'], 3.1));
     }
     // Crisp stop bar strictly west of the LV Blvd zebra crosswalk (x ~ 112.5)
@@ -924,14 +898,17 @@ export function finishBellagioDrivePavement(layers) {
   }
 
   // 3c. EB 2 Right-Turn ONLY lanes (311030165) + ONLY text + RIGHT arrows + chevron gore
-  const ebRtLen = ebRightTurnCum[ebRightTurnCum.length - 1];
-  const ebRtSeg = slicePoly(ebRightTurnCenter, ebRightTurnCum, 14, ebRtLen - 13.5);
+  const hold = ebRightTurnCum[ebRightTurnCenter.findIndex(([x]) => x >= 110)];
+  const ebRtSeg = slicePoly(ebRightTurnCenter, ebRightTurnCum, 14, hold);
   if (ebRtSeg.length >= 2) {
     addDashed(laneWhitePolys, ebRtSeg, 2.2, 3.8, 0.075);
     addRibbon(laneWhitePolys, offsetPoly(ebRtSeg, -3.25), 0.08);
     addRibbon(laneWhitePolys, offsetPoly(ebRtSeg, 3.25), 0.08);
     const rCum = polyCum(ebRtSeg);
-    const rLen = rCum[rCum.length - 1];
+    const rLen = rCum.at(-1);
+    const stop = samplePoly(ebRtSeg, rCum, rLen);
+    addRibbon(laneWhitePolys, [-3.25, 3.25].map(u =>
+      [stop.x - stop.hz * u, stop.z + stop.hx * u]), 0.23);
     for (const laneOff of [-1.65, 1.65]) {
       const pNear = samplePoly(ebRtSeg, rCum, rLen - 6.8);
       const pOnly = samplePoly(ebRtSeg, rCum, rLen - 16.0);
@@ -940,7 +917,7 @@ export function finishBellagioDrivePavement(layers) {
       const nxO = -pOnly.hz, nzO = pOnly.hx;
       const nxF = -pFar.hz, nzF = pFar.hx;
       laneWhitePolys.push(...arrowPolysWorld(pNear.x + nxN * laneOff, pNear.z + nzN * laneOff, pNear.hx, pNear.hz, ['right'], 3.1));
-      laneWhitePolys.push(...onlyTextPolys(pOnly.x + nxO * laneOff, pOnly.z + nzO * laneOff, pOnly.hx, pOnly.hz, 0.56));
+      laneWhitePolys.push(...onlyTextPolys(pOnly.x + nxO * laneOff, pOnly.z + nzO * laneOff, pOnly.hx, pOnly.hz, 0.6));
       laneWhitePolys.push(...arrowPolysWorld(pFar.x + nxF * laneOff, pFar.z + nzF * laneOff, pFar.hx, pFar.hz, ['right'], 3.1));
     }
   }
@@ -960,7 +937,7 @@ export function finishBellagioDrivePavement(layers) {
     addDashed(laneWhitePolys, offsetPoly(wbSeg, 1.65), 2.5, 4.6, 0.075);
     addRibbon(laneWhitePolys, offsetPoly(wbSeg, -4.85), 0.08);
     const wCum = polyCum(wbSeg);
-    for (const d of [14, 34]) {
+    for (const d of [14, 39]) {
       const q = samplePoly(wbSeg, wCum, d);
       dimPolys.push(...arrowPolysWorld(q.x, q.z, q.hx, q.hz, ['through'], 3.1));
     }
@@ -999,6 +976,8 @@ export function finishBellagioDrivePavement(layers) {
     const lCum = polyCum(lakePaintSeg);
     for (const frac of [0.22, 0.55, 0.82]) {
       const q = samplePoly(lakePaintSeg, lCum, lCum[lCum.length - 1] * frac);
+      q.x -= q.hz * 1.6;
+      q.z += q.hx * 1.6;
       dimPolys.push(...arrowPolysWorld(q.x, q.z, q.hx, q.hz, ['through'], 2.9));
     }
   }
@@ -1013,6 +992,13 @@ export function finishBellagioDrivePavement(layers) {
       const q = samplePoly(pts, cum, d);
       dimPolys.push(...arrowPolysWorld(q.x, q.z, q.hx, q.hz, ['through'], 2.7));
     }
+  }
+
+  // Garage exit and the three lanes joining the outbound drive.
+  addRibbon(laneWhitePolys, [[-41.0, 535.4], [-41.7, 542.0]], 0.21);
+  for (const lane of [-3.3, 0, 3.3]) {
+    const q = samplePoly(ebMainCenter, ebMainCum, 19);
+    dimPolys.push(...arrowPolysWorld(q.x - q.hz * lane, q.z + q.hx * lane, q.hx, q.hz, ['through']));
   }
 
   // 3g. Continental Zebra Crosswalks (aligned to Google Satellite!)
@@ -1067,16 +1053,31 @@ export function finishBellagioDrivePavement(layers) {
 // Tree coordinates strictly inset inside Bellagio's landscaped islands & roundabout garden (zero on asphalt!)
 export const BELLAGIO_TREE_COORDS = [
   // East center median (west of decorative east planter nose)
+  [67, 561.7, 0.92], [74, 561.4, 1.02], [81.5, 562, 0.92], [91.5, 563.4, 0.96],
+  [66.7, 570.7, 0.9], [74, 570.8, 1.02], [83, 570.2, 1.04], [93, 570.8, 1.05],
   [69.5, 565.5, 1.0], [78.5, 566.2, 1.05], [88.0, 566.8, 0.98], [97.0, 567.2, 1.0],
   // West teardrop island south of Portal #2
+  [23, 552.8, 0.91], [30.4, 551, 0.99], [40.1, 551.5, 1.06], [46.8, 552.5, 0.9], [49.5, 558, 1.04],
   [27.0, 556.5, 1.0], [35.5, 554.8, 1.12], [44.0, 558.5, 1.0], [36.0, 562.2, 0.95], [44.5, 565.5, 0.95],
   // Island between Portal #1 and Portal #2
   [5.5, 537.8, 0.92], [13.5, 536.6, 1.0], [21.0, 536.8, 0.88],
   // North hillside berm behind Portal #1
   [-11.0, 517.0, 1.1], [-4.5, 511.5, 1.15], [3.5, 516.5, 1.05], [-3.0, 522.0, 1.0], [8.5, 522.0, 0.95],
   // Roundabout garden north grove & south parterre (strictly clear of central fountain at (-39, 471.5))
+  [-44, 450, 0.98], [-38, 457, 1.13], [-31, 458, 1.03], [-22, 456, 0.96], [-19, 465, 0.99],
+  [-16, 473, 1.08], [-16, 480, 1.15], [-15.6, 487, 1.02], [-20, 494.4, 1.08],
+  [-30, 486, 1.16], [-37, 488, 1.1], [-44, 485, 1.15], [-43, 493, 1.06], [-35, 502, 0.91],
   [-38.0, 450.5, 1.2], [-30.0, 453.5, 1.15], [-43.0, 457.0, 1.05], [-25.0, 461.0, 1.1],
   [-21.5, 472.5, 1.05], [-23.0, 485.0, 1.1], [-31.0, 496.0, 1.15], [-40.5, 495.5, 1.05], [-24.5, 500.0, 0.95],
+];
+
+// Plaza side of the pedestrian bridge, between the garage approaches.
+export const BRIDGE_TREE_COORDS = [
+  [-14, 554], [-10, 559], [-6, 564], [-15, 562], [-11, 567],
+  [6, 577], [11, 579], [16, 581], [21, 581], [26, 583], [30, 586],
+  [3, 582], [9, 584], [14, 587], [19, 590], [24, 588],
+  [40, 598], [45, 596], [50, 594], [55, 595], [60, 596],
+  [66, 596], [72, 597], [78, 597], [84, 598], [90, 597], [96, 598], [102, 598], [108, 600],
 ];
 
 export function buildBellagioArchitecture() {
@@ -1087,16 +1088,16 @@ export function buildBellagioArchitecture() {
   const matConcrete = new THREE.MeshStandardMaterial({ color: 0xbcb7ae, roughness: 0.86, metalness: 0.04 });
   const matConcreteDark = new THREE.MeshStandardMaterial({ color: 0x7a7772, roughness: 0.92, metalness: 0.04 });
   const matTunnelVoid = new THREE.MeshBasicMaterial({ color: 0x11151d });
-  const matGrass = new THREE.MeshStandardMaterial({ color: 0x6ea655, roughness: 0.94, metalness: 0.0 });
+  const matGrass = new THREE.MeshStandardMaterial({ color: 0x37956f, emissive: 0x08352e, roughness: 0.94, metalness: 0.0 });
   const matTrunk = new THREE.MeshStandardMaterial({ color: 0x7c5f48, roughness: 0.92 });
-  const matCanopy = new THREE.MeshStandardMaterial({ color: 0x5d9647, roughness: 0.86 });
-  const matStone = new THREE.MeshStandardMaterial({ color: 0xdfd2be, roughness: 0.78, metalness: 0.04 });
-  const matWater = new THREE.MeshStandardMaterial({ color: 0x3b96b8, roughness: 0.22, metalness: 0.15 });
+  const matCanopy = new THREE.MeshStandardMaterial({ color: 0x339d73, emissive: 0x064947, roughness: 0.86 });
+  const matStone = new THREE.MeshStandardMaterial({ color: 0xe0d6c9, emissive: 0x37334a, roughness: 0.78, metalness: 0.04 });
+  const matWater = new THREE.MeshStandardMaterial({ color: 0x3b96b8, emissive: 0x106286, roughness: 0.22, metalness: 0.15 });
   const matBronze = new THREE.MeshStandardMaterial({ color: 0x6e624b, roughness: 0.45, metalness: 0.45 });
   const matTerracotta = new THREE.MeshStandardMaterial({ color: 0xd4845e, roughness: 0.66, metalness: 0.06 });
   const matSteel = new THREE.MeshStandardMaterial({ color: 0x565d68, roughness: 0.45, metalness: 0.55 });
   const matGlass = new THREE.MeshStandardMaterial({
-    color: 0x8eb8d6, roughness: 0.16, metalness: 0.25, transparent: true, opacity: 0.58,
+    color: 0x9ec9e1, emissive: 0xffecc6, emissiveIntensity: 0.76, roughness: 0.22,
   });
 
   // 1. INTEGRATED CONCRETE TUNNEL PORTALS (tucked strictly clear of EB W Bellagio Dr!)
@@ -1105,10 +1106,19 @@ export function buildBellagioArchitecture() {
     p.position.set(x, 0, z);
     p.rotation.y = -headingRad; // local +X points INTO the underground tunnel
 
-    // Dark recessed tunnel interior opening
-    const voidBox = new THREE.Mesh(new THREE.BoxGeometry(backDepth, height - 0.12, width - 0.5), matTunnelVoid);
-    voidBox.position.set(backDepth * 0.5, (height - 0.12) / 2, 0);
-    p.add(voidBox);
+    // Recessed, open mouth with a soffit, concrete returns and a pair
+    // of strip lights. The old solid black box closed the opening at the curb.
+    const lining = (mat, x, y, z, length, h, w) => {
+      const part = new THREE.Mesh(new THREE.BoxGeometry(length, h, w), mat);
+      part.position.set(x, y, z);
+      p.add(part);
+    };
+    lining(matTunnelVoid, backDepth / 2, height - 0.08, 0, backDepth, 0.16, width);
+    lining(matTunnelVoid, backDepth / 2, 0.02, 0, backDepth, 0.04, width);
+    for (const side of [-1, 1]) {
+      lining(matConcreteDark, backDepth / 2, height / 2, side * (width / 2 + 0.1), backDepth, height, 0.25);
+      lining(matGlass, backDepth / 2, height - 0.2, side * width * 0.32, backDepth - 0.6, 0.07, 0.13);
+    }
 
     // Clean concrete portal headwall lintel + side jambs
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, width + 0.9), matConcrete);
@@ -1206,16 +1216,42 @@ export function buildBellagioArchitecture() {
   eastPlanter.add(epRim, epTurf);
   group.add(eastPlanter);
 
-  // 4. STYLIZED ROUNDED TREES STRICTLY ON LANDSCAPED ISLANDS & ROUNDABOUT GARDEN (zero on asphalt!)
-  for (const [tx, tz, sc] of BELLAGIO_TREE_COORDS) {
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * sc, 0.34 * sc, 2.8 * sc, 7), matTrunk);
-    trunk.position.set(tx, 1.4 * sc + 0.4, tz);
-    group.add(trunk);
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(2.15 * sc, 12, 10), matCanopy);
-    crown.scale.set(1, 1.25, 1);
-    crown.position.set(tx, 4.0 * sc + 0.4, tz);
-    group.add(crown);
+  // Keep the trees and their contact shadows in three batches. Each crown
+  // has a central leader and smaller lobes at differing heights.
+  const trees = BELLAGIO_TREE_COORDS.map(([x, z, scale]) => {
+    const base = z < 510 || x > 56 ? 0.12 : z < 530 ? 1.73 : 1.2;
+    return [x, z, scale, base];
+  });
+  for (const x of [173, 181.5, 201, 209, 217, 225]) trees.push([x, 518.4, 0.94, 0.13]);
+  for (const [x, z] of [[142.3, 538.5], [142.3, 545], [170, 540], [171.5, 550], [170, 574], [170, 586]]) {
+    trees.push([x, z, 0.98, 0.12]);
   }
+  for (const [x, z] of BRIDGE_TREE_COORDS) trees.push([x, z, 1.04, 0]);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.25, 3.6, 7), matTrunk, trees.length);
+  const leaves = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), matCanopy, trees.length * 4);
+  const shade = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x102233, transparent: true, opacity: 0.22, depthWrite: false }), trees.length);
+  const pose = new THREE.Object3D();
+  const place = (mesh, i, x, y, z, w, h, d) => {
+    pose.position.set(x, y, z);
+    pose.rotation.y = i * 2.4;
+    pose.scale.set(w, h, d);
+    pose.updateMatrix();
+    mesh.setMatrixAt(i, pose.matrix);
+  };
+  trees.forEach(([x, z, size, base], i) => {
+    const k = size * (1.05 + 0.15 * Math.sin(i * 34));
+    place(trunks, i, x, base + 1.8 * k, z, k, k, k);
+    place(shade, i, x, base + 0.05, z, 2 * k, 1, 1.8 * k);
+    for (let j = 0; j < 4; j++) {
+      const a = i + j * 2.0944, r = j ? 0.87 * k : 0;
+      const w = j ? 1.25 * k : 1.7 * k;
+      place(leaves, i * 4 + j, x + r * Math.cos(a), base + (j ? 3.8 + j * 0.14 : 5.1) * k,
+        z + r * Math.sin(a), w, w * 1.38, w);
+      leaves.setColorAt(i * 4 + j, new THREE.Color().setScalar(0.8 + 0.19 * Math.cos(i + j)));
+    }
+  });
+  group.add(trunks, leaves, shade);
 
   // 5. BESPOKE BELLAGIO–COSMOPOLITAN PEDESTRIAN SKYBRIDGE (replaces OSM duplicate buildings cleanly!)
   const deckY = 6.8;
@@ -1231,9 +1267,18 @@ export function buildBellagioArchitecture() {
     span.add(deck);
 
     for (const side of [-1, 1]) {
-      const glassWall = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 2.4, 0.14), matGlass);
+      const glassWall = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 1.64, 0.14), matGlass);
       glassWall.position.set(0, 1.55, side * (width / 2 - 0.12));
       span.add(glassWall);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(len, 0.52, 0.27), matStone);
+      sill.position.set(0, 0.57, side * (width / 2 - 0.12));
+      span.add(sill);
+      const count = Math.floor(len / 4.6);
+      const mullions = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 2.5, 0.21), matBronze, count);
+      for (let i = 0; i < count; i++) {
+        mullions.setMatrixAt(i, new THREE.Matrix4().makeTranslation(len * ((i + 0.5) / count - 0.5), 1.6, side * (width / 2 - 0.12)));
+      }
+      span.add(mullions);
 
       const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 0.22), matSteel);
       rail.position.set(0, 2.82, side * (width / 2 - 0.1));
@@ -1269,9 +1314,12 @@ export function buildBellagioArchitecture() {
     shaft.position.y = (deckY + 3.2) / 2;
     pav.add(shaft);
 
-    const band = new THREE.Mesh(new THREE.BoxGeometry(7.4, 2.1, 7.4), matGlass);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(7.4, 1.68, 7.4), matGlass);
     band.position.y = deckY + 1.55;
     pav.add(band);
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.44, 7.9), matStone);
+    cornice.position.y = deckY + 2.97;
+    pav.add(cornice);
 
     const hip = new THREE.Mesh(new THREE.ConeGeometry(5.9, 2.7, 4), matTerracotta);
     hip.position.y = deckY + 4.5;

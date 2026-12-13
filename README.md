@@ -23,6 +23,22 @@ Drag to pan, scroll/pinch to zoom, Shift/right-drag to orbit. Use the camera doc
 
 Links can include a view and theme, for example `/#theme=night&view=sphere` or `/#theme=golden&view=bellagio`.
 
+## Bellagio and Paris
+
+Under **Places → Streets & bridges**, choose [Bellagio arrival drive](http://localhost:8080/#theme=night&view=bellagio-drive), [Bellagio & Paris intersection](http://localhost:8080/#theme=night&view=bellagio-paris), [Bellagio turn lanes](http://localhost:8080/#theme=night&view=bellagio-signals), or [Paris Drive & the Arc](http://localhost:8080/#theme=golden&view=paris-drive). Press **H** for an unobstructed view.
+
+The two signals share a short stretch of Las Vegas Boulevard. The local plan in `world/bellagio-paris.mjs` uses lane boundaries, movement splines and the simulated phases. The south crossing follows mapped crossing nodes 3783743617 and 3783743618. Curb radii, signal supports, turn-bay taper length, paint, and portal structures are visual estimates. The signal timings are simulated.
+
+The landmark importer overwrites local changes in `landmarks/vendor/map/`. Preserve the integrations in `roads.js`, `lanegraph.js`, `signalplan.js`, `streetscape.js`, `citylights.js` and `names.js` when refreshing the upstream snapshot.
+
+## Next pass — boulevard dividers
+
+Review the Welcome sign through Oakey Boulevard north of the STRAT before extending the valet work. The full corridor alignment and a single control for comparing the model with satellite imagery are still pending. For now, use a top-down view, enable satellite in Layers and toggle detailed streets without moving the camera.
+
+The [Clark County pavement polygons](https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/Pavement/MapServer/2) (`STREET = 'LAS VEGAS BLVD'`), [concrete lines](https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/Pavement/MapServer/1) and [City of Las Vegas landscaped medians](https://services1.arcgis.com/F1v0ufATbBQScMtY/arcgis/rest/services/LIVE_Median_poly/FeatureServer/0) (`ON_ = 'S Las Vegas Blvd'`) are potential cross-checks. These records vary in age and coverage. No county or city geometries have been incorporated. Request WGS84 output and convert each GeoJSON coordinate with `toLocal(lat, lng)` in `landmarks/georeference.mjs`.
+
+Compare both inner carriageway boundaries from `boundaryLine(edge, 0)` in `landmarks/vendor/map/lanegraph.js` with the finished median. Check the separate passes in `world/south-strip-pavement.mjs`, `world/strip-corridor-pavement.mjs` and the resort overrides in `landmarks/vendor/map/roads.js`. Keep turn paths clear and run both test commands after geometry changes.
+
 ## Shared city geometry
 
 The detailed models and 23,764 building footprints were imported from `abrhamhabtu/vegas-strip-v2`. See [provenance](landmarks/PROVENANCE.md) for the source commit and adaptations. The source checkout is unchanged.

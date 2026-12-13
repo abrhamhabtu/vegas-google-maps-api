@@ -1,3 +1,4 @@
+import { addDashed, onlyTextPolys } from './resort-drive-kit.mjs';
 import clipper from '../landmarks/vendor/clipper/clipper.mjs';
 import { arrowMarking, zebraBars } from './road-visuals.mjs';
 
@@ -460,9 +461,10 @@ export function finishParisDrivePavement(layers) {
   const wbStopX = 167.5;
   const wbDiv1Z = 511.08; // Between lane 0 (left) and lane 1 (through+right)
   const wbDiv2Z = 507.72; // Between lane 1 (through+right) and lane 2 (right)
-  // Solid lane dividers stopping cleanly at the rotary outer ring (never crossing concentric rotary circles!)
-  addRibbon(whitePolys, [[wbStopX + 0.4, wbDiv1Z], [234.4, wbDiv1Z]], 0.075);
-  addRibbon(whitePolys, [[wbStopX + 0.4, wbDiv2Z], [235.2, wbDiv2Z]], 0.075);
+  for (const z of [wbDiv1Z, wbDiv2Z]) {
+    addRibbon(whitePolys, [[wbStopX + 0.4, z], [186, z]], 0.075);
+    addDashed(whitePolys, [[186, z], [234.4, z]], 2.4, 4.4);
+  }
   // Edge lines (north curb & median side)
   addRibbon(whitePolys, [[wbStopX + 0.4, wbZ0 + 0.32], [236.2, wbZ0 + 0.32]], 0.075);
   addRibbon(whitePolys, [[169.8, wbZ1 - 0.32], [187.5, wbZ1 - 0.32]], 0.075);
@@ -476,24 +478,16 @@ export function finishParisDrivePavement(layers) {
     whitePolys.push(toClipRing([[163.5, zLo], [166.7, zLo], [166.7, zHi], [163.5, zHi]]));
   }
 
-  // Westbound turn arrows matching Apple Maps reference (Lane 0: Left, Lane 1: Through/Right, Lane 2: Right)
-  // Row 1 (close to LV Blvd crosswalk)
-  whitePolys.push(...arrowPolysWorld(174.2, 512.74, -1, 0, ['left'], 3.2));
-  dimPolys.push(...arrowPolysWorld(171.6, 509.40, -1, 0, ['through'], 3.2));
-  whitePolys.push(...arrowPolysWorld(178.5, 509.40, -1, 0, ['right'], 3.2));
-  whitePolys.push(...arrowPolysWorld(174.2, 506.06, -1, 0, ['right'], 3.2));
-  // Row 2 (mid-block, east of median gap)
-  whitePolys.push(...arrowPolysWorld(204.0, 512.74, -1, 0, ['left'], 3.2));
-  whitePolys.push(...arrowPolysWorld(204.0, 509.40, -1, 0, ['right'], 3.2));
-  whitePolys.push(...arrowPolysWorld(204.0, 506.06, -1, 0, ['right'], 3.2));
+  // The shared lane gets one combined arrow rather than two staggered stems.
+  for (const [z, turns] of [[512.74, ['left']], [509.4, ['through', 'right']], [506.06, ['right']]]) {
+    for (const x of [175.5, 204]) whitePolys.push(...arrowPolysWorld(x, z, -1, 0, turns, 3.2));
+    if (turns.length === 1) whitePolys.push(...onlyTextPolys(182, z, -1, 0));
+  }
 
   // 3c. Eastbound Paris Drive (2 lanes, z = 522.4 .. 529.0, heading east hx = 1, hz = 0)
   const ebDivZ = 525.70;
   // Clean divider stopping tangentially at the rotary outer ring (no crossing!)
-  addRibbon(whitePolys, [
-    [167.8, ebDivZ],
-    [234.8, ebDivZ],
-  ], 0.075);
+  addDashed(whitePolys, [[167.8, ebDivZ], [234.8, ebDivZ]], 2.4, 4.4);
   // Edge lines
   addRibbon(whitePolys, [[169.8, ebZ0 + 0.32], [187.5, ebZ0 + 0.32]], 0.075);
   addRibbon(whitePolys, [[196.2, ebZ0 + 0.32], [232.0, ebZ0 + 0.32]], 0.075);

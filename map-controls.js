@@ -6,7 +6,6 @@ window.setupMapChrome = function({ getMap, getLayer }) {
   const announce = text => { byId('map-announcement').textContent = text; };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let currentTheme = 'day';
-  const hash = new URLSearchParams(location.hash.slice(1));
 
   const sheet = byId('sheet'), search = byId('place-search-input');
   const phone = matchMedia('(max-width: 720px)');
@@ -139,7 +138,6 @@ window.setupMapChrome = function({ getMap, getLayer }) {
     document.querySelectorAll('[data-studio-link]').forEach(link => { link.href = url.href; });
   }
   setStudioLinks();
-  addEventListener('hashchange', setStudioLinks);
 
   function applyRasterTheme() {
     const map = getMap();
@@ -159,6 +157,10 @@ window.setupMapChrome = function({ getMap, getLayer }) {
     map.setSky({ 'sky-color': sky[0], 'horizon-color': sky[1], 'fog-color': sky[2], 'sky-horizon-blend': 0.65, 'horizon-fog-blend': 0.5 });
     // At street height an off-center camera can see past the last raster row.
     map.getContainer().style.backgroundColor = sky[1];
+    if (map.getLayer('night-street-ground')) {
+      map.setPaintProperty('night-street-ground', 'background-opacity', currentTheme === 'night'
+        ? ['interpolate', ['linear'], ['zoom'], 15, 0, 17.5, 0.69] : 0);
+    }
     for (const id of ['google-roadmap-layer', 'google-satellite-layer']) {
       if (!map.getLayer(id)) continue;
       map.setPaintProperty(id, 'raster-saturation', palette.saturation);
@@ -547,6 +549,13 @@ window.setupMapChrome = function({ getMap, getLayer }) {
     if (!event.shiftKey && document.activeElement === last) { first.focus(); event.preventDefault(); }
   });
 
+  function applyViewLink() {
+    const hash = new URLSearchParams(location.hash.slice(1));
+    setTheme(hash.get('theme') || 'day');
+    const view = hash.get('view');
+    const chip = [...document.querySelectorAll('#landmark-chips .chip')].find(item => item.dataset.view === view);
+    if (chip) chip.click();
+  }
   function onMapReady() {
     const map = getMap();
     map.scrollZoom.setWheelZoomRate(1 / 600);
@@ -555,10 +564,8 @@ window.setupMapChrome = function({ getMap, getLayer }) {
     map.on('dragstart', () => getLayer()?.stopFollowing?.());
     syncCompassUI();
     syncPitchUI();
-    setTheme(hash.get('theme') || 'day');
-    const view = hash.get('view');
-    const chip = [...document.querySelectorAll('#landmark-chips .chip')].find(item => item.dataset.view === view);
-    if (chip) chip.click();
+    applyViewLink();
+    addEventListener('hashchange', applyViewLink);
   }
   getMap().once('load', onMapReady);
   syncPressed();

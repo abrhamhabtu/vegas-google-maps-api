@@ -6,6 +6,8 @@ import { finishSouthStripPavement } from '../world/south-strip-pavement.mjs';
 import { finishStripCorridorPavement } from '../world/strip-corridor-pavement.mjs';
 import {
   BELLAGIO_TREE_COORDS,
+  BRIDGE_TREE_COORDS,
+  BELLAGIO_CLIP_POLY,
   bellagioWayHeights,
   finishBellagioDrivePavement,
   isBellagioFlattenedBridge,
@@ -386,7 +388,15 @@ test('Bellagio drive flattens porte-cochere ways, keeps open Strip mouths curb-f
     assert.equal(inLayer('sidewalk', x, z), false, `unexpected sidewalk on asphalt at (${x}, ${z})`);
   }
 
-  // Every Bellagio tree stands strictly inside finished medianPlanting and clear of asphalt
+  // The bridge grove must leave room for traffic on both garage ramps.
+  for (const [x, z] of BRIDGE_TREE_COORDS) {
+    assert.ok(inRing(x, z, BELLAGIO_CLIP_POLY) && !inLayer('sidewalk', x, z), `bridge tree outside plaza at ${x},${z}`);
+    for (let a = 0; a < 2 * Math.PI; a += Math.PI / 8) {
+      assert.ok(!inLayer('major', x + 2 * Math.cos(a), z + 2 * Math.sin(a)), `bridge tree too close to road at ${x},${z}`);
+    }
+  }
+
+  // Island trees stand inside finished medianPlanting and clear of asphalt
   for (const [tx, tz] of BELLAGIO_TREE_COORDS) {
     assert.equal(inLayer('medianPlanting', tx, tz), true, `tree at (${tx}, ${tz}) not on medianPlanting`);
     assert.equal(inLayer('major', tx, tz), false, `tree at (${tx}, ${tz}) overlaps drivable asphalt`);

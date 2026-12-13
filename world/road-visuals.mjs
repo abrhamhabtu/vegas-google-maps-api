@@ -71,11 +71,19 @@ export function arrowMarking(movements, laneWidth) {
     ]);
   };
   const turn = sign => {
-    stem([0, 0.16], [sign * 0.29, 0.59]);
-    stem([sign * 0.23, 0.54], [sign * 0.75, 0.54]);
-    polygons.push([[sign * 1.18, 0.54], [sign * 0.70, 0.92], [sign * 0.70, 0.16]]);
+    // Quarter-circle bend with a tangent arrowhead. Each strip is convex
+    // so the triangle-fan renderer and the polygon clipper agree.
+    const at = (i, radius) => {
+      const a = i * Math.PI / 10;
+      return [sign * (0.54 - radius * Math.cos(a)), 0.18 + radius * Math.sin(a)];
+    };
+    for (let i = 0; i < 5; i++) {
+      polygons.push([at(i, 0.41), at(i, 0.67), at(i + 1, 0.67), at(i + 1, 0.41)]);
+    }
+    stem([sign * 0.54, 0.72], [sign * 0.76, 0.72], 0.26);
+    polygons.push([[sign * 1.18, 0.72], [sign * 0.65, 1.15], [sign * 0.65, 0.29]]);
   };
-  stem([0, -1.88], [0, through ? 1.25 : 0.42]);
+  stem([0, -1.88], [0, through ? 1.25 : left || right ? 0.18 : 0.42], 0.26);
   if (through) polygons.push([[0, 1.88], [-0.40, 1.18], [0.40, 1.18]]);
   if (left) turn(-1);
   if (right) turn(1);

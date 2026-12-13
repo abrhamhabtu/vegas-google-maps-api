@@ -257,7 +257,7 @@ function triCrossesRing(x0, z0, x1, z1, x2, z2, ring) {
 export function clearLayersInPoly(layers, bounds, clipSection, clipPoly) {
   const [west, north, east, south] = bounds;
   const targets = [
-    layers.major, layers.asphalt, layers.service, layers.slipPavement, layers.sidewalk,
+    layers.major, layers.asphalt, layers.service, layers.medianApron, layers.slipPavement, layers.sidewalk,
     layers.concreteMedians, layers.medians, layers.medianPaving, layers.medianPlanting,
     layers.frontagePlanting, layers.curb, layers.curbFaces, layers.paint, layers.paintDim, layers.paintYellow,
   ];
@@ -329,4 +329,24 @@ export function boundsOfPoly(poly, pad = 2.0) {
     if (z > s) s = z;
   }
   return [w - pad, n - pad, e + pad, s + pad];
+}
+
+// Longitudinally stretched road stencil, sized for foreshortening in a driving view.
+export function onlyTextPolys(x, z, hx, hz, scale = 0.6) {
+  const glyphs = [
+    [[-0.2, 1.65], [0.2, 1.65], [0.3, 1.38], [0.3, -1.38], [0.2, -1.65], [-0.2, -1.65], [-0.3, -1.38], [-0.3, 1.38], [-0.2, 1.65]],
+    [[-0.3, -1.65], [-0.3, 1.65], [0.3, -1.65], [0.3, 1.65]],
+    [[-0.3, 1.65], [-0.3, -1.65], [0.3, -1.65]],
+    [[-0.36, 1.65], [0, 0.08], [0.36, 1.65]],
+    [[0, 0.08], [0, -1.65]],
+  ];
+  const paths = [];
+  glyphs.forEach((glyph, i) => {
+    const points = glyph.map(([u, v]) => {
+      const side = (u + (Math.min(3, i) - 1.5) * 0.96) * scale;
+      return [x - hz * side + hx * v * scale, z + hx * side + hz * v * scale];
+    });
+    for (let j = 1; j < points.length; j++) addRibbon(paths, [points[j - 1], points[j]], 0.106 * scale);
+  });
+  return paths;
 }

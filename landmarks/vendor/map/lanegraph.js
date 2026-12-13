@@ -954,7 +954,9 @@ export function buildLaneGraph(data) {
             A.taperEnd = want;
         } else {
             B.jointStart = joint;
-            B.taperStart = want;
+            // The Paris Drive stop is 30 m upstream of the way end. Finish
+            // opening all three left pockets before the approach markings.
+            B.taperStart = B.way.id === 1016480470 ? Math.min(want, 28) : want;
         }
         tapered.add(W);
     }

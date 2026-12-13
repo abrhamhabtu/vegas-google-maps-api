@@ -2,6 +2,7 @@
 const THREE = window.THREE;
 import { mergeGeometries } from '../three/BufferGeometryUtils.js';
 import { roadMask, sample } from './lanegraph.js';
+import { resortSignals } from '../../../world/bellagio-paris.mjs';
 export const LENS_Y = 0.37;
 const HEAD_Y = 5.75, MAX_ARM = 15;
 export function planSignals(g) {
@@ -22,6 +23,13 @@ export function planSignals(g) {
             if (!a.inbound) continue;
             const { e, p } = stopOf(a);
             if (e.cls === 'service' || !e.lanes.length) continue;
+            const resort = resortSignals(g, i, e, HEAD_Y);
+            if (resort) {
+                arms.push(...resort.arms);
+                heads.push(...resort.heads);
+                farSide++;
+                continue;
+            }
             const nx = -p.hz, nz = p.hx, W = e.lanes.length * e.laneWidth;
             let D = Infinity;
             const names = new Set();

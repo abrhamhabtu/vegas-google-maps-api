@@ -90,6 +90,7 @@ import { MGM_CHANNELIZED_APRONS, MGM_CHANNELIZED_ISLANDS, STRIP_PAVEMENT, WYNN_G
 import { inSouthStrip, isSouthStripMedian, isSouthStripMedianOpening, isSouthStripMedianOpeningLane, isSouthStripTurn, junctionOutline,
     roundSouthStripRoad } from '../../../world/south-strip-roads.mjs';
 import { finishSouthStripPavement } from '../../../world/south-strip-pavement.mjs';
+import { finishBellagioParis } from '../../../world/bellagio-paris.mjs';
 import { finishParisDrivePavement } from '../../../world/paris-drive-roads.mjs';
 import { finishBellagioDrivePavement } from '../../../world/bellagio-drive-roads.mjs';
 import { finishStripCorridorPavement, inFlamingoJunctionCore } from '../../../world/strip-corridor-pavement.mjs';
@@ -1862,6 +1863,7 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
         medians, medianPaving, medianPlanting, frontagePlanting, curb, curbFaces, paint, paintDim, paintYellow });
     finishBellagioDrivePavement({ major, asphalt, service, slipPavement, sidewalk, concreteMedians,
         medians, medianPaving, medianPlanting, frontagePlanting, curb, curbFaces, paint, paintDim, paintYellow });
+    finishBellagioParis(ground, g);
     const clippedPlanting = surfaceMask(medianPlanting), otherMedians = surfaceMask(medians);
     const concreteMask = surfaceMask(concreteMedians), pavingMask = surfaceMask(medianPaving);
     const majorMask = surfaceMask(major), apronMask = surfaceMask(medianApron), slipMask = surfaceMask(slipPavement);

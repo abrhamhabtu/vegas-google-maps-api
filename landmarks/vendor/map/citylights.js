@@ -31,7 +31,7 @@ const SPEC = {
         k: 0.13
     }
 };
-export function buildCityLights(data) {
+export function buildCityLights(data, planting) {
     const lamps = [], pools = [];
     const colors = new Map();
     const col = (s)=>{
@@ -54,6 +54,11 @@ export function buildCityLights(data) {
                 const y = r.y ? r.y[i] + (r.y[i + 1] - r.y[i]) * t : 0;
                 const side = r.ow ? r.ow : flip = -flip;
                 const x = a[0] + (b[0] - a[0]) * t + n[i][0] * hw * side, z = a[1] + (b[1] - a[1]) * t + n[i][1] * hw * side;
+                if (planting && x > 100 && x < 178 && z > 480 && z < 610 &&
+                    planting.paved(x, z) && !planting.median(x, z)) {
+                    acc += gap;
+                    continue;
+                }
                 lamps.push({
                     x,
                     y: y + (isStrip ? 11 : 9.5),

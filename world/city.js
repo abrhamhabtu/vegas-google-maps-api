@@ -163,7 +163,8 @@ export async function buildCity(data, engine) {
 
     await engine.yield();
     if (engine.isDisposed?.()) return;
-    const lights = buildCityLights(data);
+    // A pole blocked by the new curb plan must not leave a floating lamp.
+    const lights = buildCityLights(data, roadOutput.planting);
     const streetscape = stage('streetscape', () => buildStreetscape(graph, engine, lights.spots));
     const signs = stage('signs', () => buildSigns(data, graph));
     detail.add(lights.group, streetscape, signs);

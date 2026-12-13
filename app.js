@@ -237,6 +237,14 @@ function initWebGLVegasMap() {
       }
     );
 
+    // A cool ground wash under the modeled streets at night. Satellite
+    // and the fallback labeled map remain above it and retain their colors.
+    glMap.addLayer({
+      id: "night-street-ground",
+      type: "background",
+      paint: { "background-color": "#273f5d", "background-opacity": 0 },
+    });
+
     glMap.addLayer(
       {
         id: "google-roadmap-streets-layer",

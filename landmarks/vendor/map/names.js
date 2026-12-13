@@ -82,6 +82,14 @@ export function buildStreetNames(g, crossingGaps) {
     const names = [
         ...len.entries()
     ].sort((a, b)=>b[1] - a[1]).map(([n])=>n).slice(0, 260);
+    // Reserve atlas space for the short resort drives, which are split
+    // at the tunnel forks and too short for automatic label placement.
+    const resortLabels = [
+        ['W Bellagio Drive', -20.2, 534.5, 0.83],
+        ['W Bellagio Drive', 86.4, 554.6, 0.14],
+        ['E Paris Drive', 218, 509.4, -0.01],
+    ];
+    names.unshift('W Bellagio Drive', 'E Paris Drive');
     const W = 4096, RH = 64, FONT = 46;
     const cv = document.createElement('canvas');
     cv.width = W;
@@ -115,12 +123,24 @@ export function buildStreetNames(g, crossingGaps) {
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     const ch = new Chunked(1400);
     const placed = new Map();
+    for (const [name, x, z, angle] of resortLabels) {
+        const r = rects.get(name);
+        const soup = ch.at(x, z), hx = Math.cos(angle), hz = Math.sin(angle);
+        const half = 1.22, length = half * r.w / RH;
+        const base = soup.count;
+        for (const [u, v] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) {
+            soup.vert(x + u * length * hx - v * half * hz, 0, z + u * length * hz + v * half * hx);
+            soup.uv.push((r.x + (u + 1) * r.w / 2) / W, 1 - (r.y + (v + 1) * RH / 2) / cv.height);
+        }
+        soup.quad(base, base + 1, base + 2, base + 3);
+    }
     const clearStart = new Map(), clearEnd = new Map();
     for (const ix of g.intersections ?? []) for (const leg of ix.legs) for (const approach of leg.approaches) {
         const reserve = approach.stopAt + (approach.inbound ? 20 : 4);
         (approach.inbound ? clearEnd : clearStart).set(approach.edge, reserve);
     }
     for (const e of g.edges){
+        if (e.way.name === 'Bellagio Drive' || e.way.name === 'Paris Drive' && e.ref.pts[0][0] < 300) continue;
         if (!usable(e) || !e.oneway && e.twin !== undefined && e.id > e.twin) continue;
         const r = rects.get(e.way.name);
         if (!r) continue;
