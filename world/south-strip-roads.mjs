@@ -88,10 +88,6 @@ export function southStripLaneCount(way) {
   return valetEntranceLanes.get(way.id);
 }
 
-export function isSouthStripMedian(area) {
-  return area.k === 'park' && area.pts.every(([x, z]) => x > 135 && x < 159 && inSouthStrip(x, z));
-}
-
 // Surveyed curb widths are unavailable. These are mapped crossing center points
 // in the local OSM snapshot, checked against the Google and Apple map views.
 export function alignSouthStripCrossing(leg, members, crossings, offset) {

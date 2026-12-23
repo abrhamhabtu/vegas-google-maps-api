@@ -1,10 +1,11 @@
 // Adapted from abrhamhabtu/vegas-strip-v2; see landmarks/PROVENANCE.md.
+import { dropFoldedNodes, smoothCenterline } from '../../../world/lane-folds.mjs';
 import { convexHull } from './geom.js';
 import { isSouthStripRoad, roundSouthStripRoad, southStripLaneCount } from '../../../world/south-strip-roads.mjs';
-import { parisDriveLaneCount, parisDriveTurns } from '../../../world/paris-drive-roads.mjs';
+import { openPullUpLane, parisCentredLanes, parisDriveLaneCount, parisDriveTurns } from '../../../world/paris-drive-roads.mjs';
 import { bellagioWayHeights, isBellagioFlattenedBridge } from '../../../world/bellagio-drive-roads.mjs';
 import { isStripCorridorRoad } from '../../../world/strip-corridor-pavement.mjs';
-import { isSupersededStripSpan, stripLaneCount, stripLaneWidth, wynnGateShape, wynnMedianInset } from '../../../world/strip-streets.mjs';
+import { isSupersededStripSpan, opensFlush, stripLaneCount, stripLaneWidth, stripLeftEdge, wynnGateShape, wynnMedianInset } from '../../../world/strip-streets.mjs';
 export const CLASS = {
     motorway: 'motorway',
     motorway_link: 'ramp',
@@ -126,6 +127,36 @@ function densify(line, a, b, step) {
     pts.push(line.pts[line.pts.length - 1]);
     y.push(line.y[line.y.length - 1]);
     return makeLine(pts, y);
+}
+
+// A Strip way is often split a few metres after a turn pocket opens. Squeezing the whole lane
+// shift into that stub makes every lane jog sideways, so let the shift run on into the next piece.
+const SHIFT_LENGTH = 28;
+function carryShortTapers(edges) {
+    const ease = t => t * t * (3 - 2 * t);
+    for (const e of edges) {
+        if (!e.stripCorridor || e.joinAcross || e.ref.length > 24) continue;
+        for (const atStart of [true, false]) {
+            const joint = atStart ? e.jointStart : e.jointEnd;
+            const on = edges[atStart ? e.next : e.prev];
+            if (!joint || (atStart ? e.jointEnd : e.jointStart) || !on || on.lanes.length !== e.lanes.length) continue;
+            if (on.laneWidth !== e.laneWidth || (atStart ? on.jointStart : on.jointEnd)) continue;
+            const base = joint.map((_, i) => i * e.laneWidth);
+            if (Math.max(...joint.map((v, i) => Math.abs(v - base[i]))) < 0.8) continue;
+            const room = on.ref.length - ((atStart ? on.taperEnd : on.taperStart) ?? 0);
+            const total = Math.min(SHIFT_LENGTH, e.ref.length + room * 0.9);
+            const left = 1 - ease(Math.min(1, e.ref.length / total));
+            const between = joint.map((v, i) => base[i] + (v - base[i]) * left);
+            const rest = total - e.ref.length;
+            e.jointStart = atStart ? joint : between;
+            e.jointEnd = atStart ? between : joint;
+            e.joinAcross = true;
+            if (atStart) { on.jointStart = between; on.taperStart = rest; }
+            else { on.jointEnd = between; on.taperEnd = rest; }
+            on.ref = densify(on.ref, on.taperStart ?? 0, on.ref.length - (on.taperEnd ?? 0), 3);
+            break;
+        }
+    }
 }
 
 // Some link ways meet at the mapped centreline even though they feed an outside lane.
@@ -614,8 +645,9 @@ export function buildLaneGraph(data) {
             for (const d of dirs){
                 const oneway = !!w.ow;
                 const shape = southStrip || stripCorridor ? roundSouthStripRoad(d.pts, d.y) : wynnGateShape(w, d.pts, d.y);
-                const base = makeLine(shape.pts, shape.y);
-                const ref = oneway ? offset(base, -(d.n * laneW) / 2) : centre ? offset(base, centre) : base;
+                const clean = dropFoldedNodes(shape.pts, shape.y, d.n * laneW * (w.ow ? 0.5 : 1));
+                const base = makeLine(clean.pts, clean.y);
+                const ref = oneway ? offset(base, -(stripLeftEdge(w) ?? (parisCentredLanes(w) ?? d.n) * laneW / 2)) : centre ? offset(base, centre) : base;
                 const e = {
                     id: edges.length,
                     way: w,
@@ -940,7 +972,7 @@ export function buildLaneGraph(data) {
             length: nA
         }, (_, i)=>nA >= nB ? i - skip >= 0 && i - skip < nB ? i - skip : -1 : i + skip);
         A.laneMap = map;
-        if (!moved) continue;
+        if (!moved || !wideIsA && opensFlush(B.way)) continue;
         const move = Math.max(...joint.map((v, i)=>Math.abs(v - i * W.laneWidth)));
         const want = Math.max(36, Math.min(move * (W.cls === 'motorway' || W.cls === 'ramp' ? 28 : 16), W.cls === 'motorway' || W.cls === 'ramp' ? 400 : 110));
         const hasOtherTaper = wideIsA ? !!A.taperStart : !!B.taperEnd;
@@ -1073,6 +1105,7 @@ export function buildLaneGraph(data) {
         }
     }
     alignRampBranches(edges, nodes);
+    carryShortTapers(edges);
     // Where hasSlipAtJoint left an outer lane untapered expecting a rampJoin, but the _link
     // could not geometrically align as a rampJoin, taper the extra outer lane cleanly to N's rim.
     for (const A of edges) {
@@ -1104,10 +1137,19 @@ export function buildLaneGraph(data) {
         else { B.jointStart = clamped; B.taperStart = want; }
         W.ref = densify(W.ref, W.taperStart ?? 0, W.ref.length - (W.taperEnd ?? 0), 3);
     }
+    for (const e of edges) openPullUpLane(e, lanes);
     for (const e of edges){
         if (!e.southStrip && !e.stripCorridor && !e.rampJoin && e.next === undefined && e.prev === undefined) continue;
         e.lanes.forEach((id, i)=>{
             lanes[id].line = edgeLine(e, (at)=>(boundaryAt(e, i, at) + boundaryAt(e, i + 1, at)) / 2);
+        });
+    }
+    // Cars follow the same curved centreline the pavement is drawn from.
+    for (const e of edges){
+        const curve = smoothCenterline(e, makeLine);
+        if (curve === e.ref) continue;
+        e.lanes.forEach((id, i)=>{
+            lanes[id].line = offsetBy(curve, (at)=>(boundaryAt(e, i, at) + boundaryAt(e, i + 1, at)) / 2, e.mitreStart, e.mitreEnd);
         });
     }
     const connectorLine = (a, b)=>{
@@ -1191,18 +1233,20 @@ export function buildLaneGraph(data) {
             const single = outs.length === 1;
             const avail = new Set(outs.map((o)=>o.mv));
             for (const o of outs){
-                let src = ein.lanes.filter((_, i)=>{
+                let src = ein.lanes.filter((l, i)=>{
+                    if (lanes[l].pullUp) return false;
                     const al = ein.turns[i];
                     return single || al.includes(o.mv) || o.mv === 'through' && (al.includes('merge') || !al.some((m)=>avail.has(m)));
                 });
                 if (!src.length) src = [
-                    o.mv === 'left' ? ein.lanes[0] : ein.lanes[ein.lanes.length - 1]
+                    o.mv === 'left' ? ein.lanes[0] : ein.lanes.findLast(l=>!lanes[l].pullUp)
                 ];
-                const dst = o.e.lanes, ns = src.length, nd = dst.length;
+                const dst = o.e.lanes.filter(l=>!lanes[l].pullUp), ns = src.length, nd = dst.length;
                 if (!nd) continue;
                 const goesOn = (e)=>{
-                    const l = e.lanes.filter((_, i)=>e.turns[i].includes('through') || e.turns[i].includes('merge'));
-                    return l.length ? l : e.lanes;
+                    const open = e.lanes.filter(l=>!lanes[l].pullUp);
+                    const l = open.filter((_, i)=>e.turns[i].includes('through') || e.turns[i].includes('merge'));
+                    return l.length ? l : open;
                 };
                 const thruIn = o.mv === 'through' ? goesOn(ein) : [], thruOut = o.mv === 'through' ? goesOn(o.e) : [];
                 let thruShift = 0;
@@ -1283,7 +1327,7 @@ export function buildLaneGraph(data) {
         for (const inId of node.inEdges){
             const ls = edges[inId].lanes;
             ls.forEach((l, i)=>{
-                if (lanes[l].next.length) return;
+                if (lanes[l].next.length || lanes[l].pullUp) return;
                 const n = nearest(ls, i, (o)=>lanes[o].next.some((c)=>lanes[c].connector));
                 if (n < 0) return;
                 const via = lanes[lanes[n].next[0]], to = via.next[0];
@@ -1293,7 +1337,7 @@ export function buildLaneGraph(data) {
         for (const outId of node.outEdges){
             const ls = edges[outId].lanes;
             ls.forEach((l, i)=>{
-                if (lanes[l].prev.length) return;
+                if (lanes[l].prev.length || lanes[l].pullUp) return;
                 const n = nearest(ls, i, (o)=>lanes[o].prev.some((c)=>lanes[c].connector));
                 if (n < 0) return;
                 const via = lanes[lanes[n].prev[0]], from = via.prev[0];

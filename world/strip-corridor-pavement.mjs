@@ -421,7 +421,10 @@ function finishBlock(layers, block, inputs) {
   // Medians, sidewalks, landscaping, and curbs strictly subtracted from drivable asphalt
   // with crisp minimum-area thresholds to wipe out jagged shards and stub triangles.
   const medRaw = raw(concreteMedians, medians, medianPaving);
-  const mediansRawClear = medRaw.length ? clipOp(ctDifference, medRaw, drivable) : [];
+  // Medians meet end to end where a mapped way is split. Close the hairline between them, or each
+  // piece gets its own kerb and a white line crosses the island.
+  const medJoined = medRaw.length ? offsetPaths(offsetPaths(toPaths(clipOp(ctUnion, medRaw)), 0.4), -0.4) : [];
+  const mediansRawClear = medJoined.length ? clipOp(ctDifference, medJoined, drivable) : [];
   const mediansClear = mediansRawClear.length ? roundAcutePolys(mediansRawClear, 0.65, block.bounds) : [];
   const medianPaths = toPaths(mediansClear);
   add(concreteMedians, mediansClear, 0.11, 0.28);

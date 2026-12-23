@@ -7,14 +7,15 @@ import { arrowMarking, zebraBars } from './road-visuals.mjs';
 export const PARIS_ROTARY = {
   cx: 265.39,
   cz: 516.89,
-  innerR: 21.3,   // Circular concrete plaza around L'Arc de Triomphe (piers max r = 17.71 m)
-  outerR: 31.2,   // 3 concentric lanes x 3.3 m = 9.9 m (clears overhead porte-cochere canopy)
+  innerR: 22.0,   // Circular concrete plaza around L'Arc de Triomphe (piers max r = 17.71 m)
+  outerR: 31.9,   // 3 concentric lanes x 3.3 m = 9.9 m, centred on the lane graph's ring lanes
   laneW: 3.3,
+  dropOffR: 35.2, // Hotel-side pull-up lane under the glass canopy (columns start at r = 38 m)
 };
 
 // Clip boundary starting flush at the east edge of Northbound South Las Vegas Blvd (x = 162.4)
 // and staying clear of the south Miracle Mile service road (z > 554.5).
-export const PARIS_DRIVE_BOUNDS = [162.4, 481.5, 326.0, 554.5];
+export const PARIS_DRIVE_BOUNDS = [162.4, 478.0, 326.0, 554.5];
 
 const PARIS_WAY_LANES = new Map([
   [1016480468, 2], // Eastbound Paris Drive (west half — OSM mistakenly tagged 3)
@@ -23,7 +24,7 @@ const PARIS_WAY_LANES = new Map([
   [1419075070, 3], // Arc rotary west arc
   [1419075071, 3], // Arc rotary southwest arc
   [1419075072, 3], // Arc rotary southeast arc
-  [111367827, 3],  // Arc rotary east-north-northwest arc
+  [111367827, 4],  // Arc rotary east-north-northwest arc: 3 ring lanes plus the hotel pull-up lane
   [218654265, 2],  // Southeast exit from rotary toward East Paris Drive
   [218654264, 2],  // Southeast entry into rotary from East Paris Drive
 ]);
@@ -34,6 +35,31 @@ const PARIS_WAY_TURNS = new Map([
 
 export function parisDriveLaneCount(way) {
   return PARIS_WAY_LANES.get(way.id);
+}
+
+// The pull-up lane sits outside the three ring lanes, so the mapped centreline still runs
+// down the middle of those three.
+export function parisCentredLanes(way) {
+  return way.id === 111367827 ? 3 : undefined;
+}
+
+// Cars enter and leave the Arc ring at separate mouths. Joining those mouths into one junction
+// would sweep every car across the ring instead of around it.
+const PARIS_RING = new Set([111367827, 1419075070, 1419075071, 1419075072]);
+export function isParisRing(way) {
+  return PARIS_RING.has(way.id);
+}
+
+// Open the pull-up lane out of the outer ring lane and close it again before the exit.
+// Cars change lanes into it to drop off, so no turn connects to it directly.
+const PULL_UP_TAPER = 9;
+export function openPullUpLane(edge, lanes) {
+  if (edge.way.id !== 111367827 || edge.lanes.length !== 4) return;
+  const closed = [0, 1, 2, 3, 3].map(i => i * edge.laneWidth);
+  edge.jointStart = closed;
+  edge.jointEnd = closed;
+  edge.taperStart = edge.taperEnd = PULL_UP_TAPER;
+  lanes[edge.lanes[3]].pullUp = true;
 }
 
 export function parisDriveTurns(way) {
@@ -285,6 +311,23 @@ function stopTextPolys(cx, cz, hx, hz, scale = 0.72) {
 
 // ───────────────────────── Main Paris Drive Builder ─────────────────────────
 
+// Outer rim of the hotel-side pull-up lane at angle a (radians, 0 = east, negative = north).
+const DROP_OFF_ARC = [-162, 14.5]; // degrees: from the westbound exit round to the southeast entry
+const DROP_OFF_TAPER = 23;         // degrees each end takes to open and close
+function dropOffRadius(deg) {
+  const { outerR, dropOffR } = PARIS_ROTARY;
+  const t = Math.max(0, Math.min(1, Math.min(deg - DROP_OFF_ARC[0], DROP_OFF_ARC[1] - deg) / DROP_OFF_TAPER));
+  return outerR + (dropOffR - outerR) * t * t * (3 - 2 * t);
+}
+function dropOffArc(from, to, inset = 0) {
+  const pts = [];
+  for (let deg = from; deg <= to; deg += 1.5) {
+    const a = deg * Math.PI / 180, radius = dropOffRadius(deg) + inset;
+    pts.push([PARIS_ROTARY.cx + Math.cos(a) * radius, PARIS_ROTARY.cz + Math.sin(a) * radius]);
+  }
+  return pts;
+}
+
 export function finishParisDrivePavement(layers) {
   const { major, asphalt, service, slipPavement, sidewalk, concreteMedians, medians,
     medianPaving, medianPlanting, frontagePlanting, curb, curbFaces, paint, paintDim, paintYellow } = layers;
@@ -303,8 +346,11 @@ export function finishParisDrivePavement(layers) {
   const wbZ0 = 504.4, wbZ1 = 514.4; // Westbound 3 lanes (10.0 m)
   const ebZ0 = 522.4, ebZ1 = 529.0; // Eastbound 2 lanes (6.6 m)
 
-  // Rotary outer disk (31.2 m) minus circular Arc plaza (21.3 m)
+  // Rotary outer disk minus circular Arc plaza, plus the hotel-side pull-up lane
   const rotaryOuter = toClipRing(circleRing(cx, cz, outerR, 128));
+  const pullUpLane = toClipRing([...dropOffArc(...DROP_OFF_ARC), [cx, cz]]);
+  // The east kerb runs straight from the pull-up lane down to the southeast entry.
+  const eastRim = toClipRing([[296, 508], [300.4, 512], [300.6, 517], [300.2, 524], [299.6, 530], [299.4, 535], [295, 535]]);
   const arcPlaza = toClipRing(circleRing(cx, cz, innerR, 128));
 
   // Westbound straight carriageway + smooth north & south flares into LV Blvd and rotary (extended west of clip!)
@@ -372,7 +418,7 @@ export function finishParisDrivePavement(layers) {
 
   // Smooth corner fillets at LV Blvd, rotary mouths, and SE merge
   const rawAsphaltUnion = exToPaths(clipOp(ctUnion, [
-    rotaryOuter, wbStraight, ebStraight, stripMouth, medianCut, westThroat, seExit, seEntry,
+    rotaryOuter, pullUpLane, eastRim, wbStraight, ebStraight, stripMouth, medianCut, westThroat, seExit, seEntry,
   ]));
   // Gently round sharp exterior junctions while preserving exact edges
   const smoothedAsphalt = offsetPaths(offsetPaths(rawAsphaltUnion, 2.0), -2.0);
@@ -383,12 +429,13 @@ export function finishParisDrivePavement(layers) {
 
   // Southeast splitter island (aligned to Google Road & Satellite concrete triangle between rotary, seExit, seEntry)
   const seSplitterRaw = [toClipRing([
-    [280.0, 543.4],
-    [291.8, 543.4],
-    [294.6, 537.5],
-    [289.2, 535.6],
+    [285.0, 542.7],
+    [288.6, 542.7],
+    [290.8, 539.8],
+    [291.0, 537.4],
+    [289.4, 538.4],
   ])];
-  const seSplitter = roundCorners(seSplitterRaw, 1.3);
+  const seSplitter = roundCorners(seSplitterRaw, 0.6);
 
   const allIslands = [arcPlaza, westMedian, eastMedian, ...seSplitter];
   const drivableUnclipped = exToPaths(clipOp(ctDifference, smoothedAsphalt, allIslands));
@@ -441,11 +488,13 @@ export function finishParisDrivePavement(layers) {
   // Concentric lane divider 2 (between middle lane 1 & outer lane 2) — continuous 360°
   addRibbon(whitePolys, arcPts(cx, cz, innerR + 6.6, 0, Math.PI * 2, 128), 0.075);
   // Outer edge line along the porte-cochere / north-east rim (from SE entry to WB exit)
-  addRibbon(whitePolys, arcPts(cx, cz, outerR - 0.35, -Math.PI * 0.87, Math.PI * 0.07, 80), 0.075);
+  addRibbon(whitePolys, dropOffArc(-157, 13, -0.35), 0.075);
+  // The pull-up lane opens out of the ring: dashed where cars cross into and out of it
+  addDashed(whitePolys, arcPts(cx, cz, outerR, -138 * Math.PI / 180, -9 * Math.PI / 180, 96), 1.2, 1.8, 0.075);
   // Outer edge line along the southwest rim (between EB entry and SE exit)
   addRibbon(whitePolys, arcPts(cx, cz, outerR - 0.35, Math.PI * 0.56, Math.PI * 0.86, 36), 0.075);
 
-  // Subtle counter-clockwise directional flow arrows around the rotary (middle lane, r = 26.25 m)
+  // Subtle counter-clockwise directional flow arrows around the rotary (middle lane)
   // Note: in (x east, z south), counter-clockwise visually from above is DECREASING angle a!
   // Tangent for decreasing angle: hx = sin(a), hz = -cos(a)
   for (const deg of [-90, -15, 60, 180]) {

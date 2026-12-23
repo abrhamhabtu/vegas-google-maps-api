@@ -9,7 +9,7 @@ import { RESORT_LOOKS } from './buildings.js';
 import { Soup, normals, ringArea } from './geom.js';
 import { isDrivable, isPassage, roadMask, sample } from './lanegraph.js';
 import { flatMaterial, ORDER } from './materials.js';
-import { MAIN_VALET, nearestDrive } from './valetstops.js';
+import { MAIN_VALET, mainValetStops, nearestDrive } from './valetstops.js';
 import { litColor } from './materials.js';
 import { palmGeometry } from './trees.js';
 const CLEARANCE = 6.2;
@@ -179,7 +179,7 @@ export function planValets(data) {
             r: 65
         });
     }
-    for (const c of Object.values(MAIN_VALET))zones.push({
+    for (const { point: c } of Object.values(MAIN_VALET))zones.push({
         x: c[0],
         z: c[1],
         r: 85
@@ -695,10 +695,10 @@ export function buildValets(data, plan, graph) {
         const cur = best.get(name);
         if (!cur || k.size > cur.size) best.set(name, k);
     }
-    for (const [name, c] of Object.entries(MAIN_VALET)){
-        best.delete(name);
-        const st = stopAt(name, c, true);
-        entrance(c, name, st);
+    for (const st of mainValetStops(graph)) {
+        best.delete(st.name);
+        stops.push(st);
+        entrance(MAIN_VALET[st.name].point, st.name, st);
     }
     for (const [name, k] of best){
         const st = stopAt(name, k.c, true);
@@ -710,7 +710,7 @@ export function buildValets(data, plan, graph) {
     for (const st of stops){
         if (!st.main) continue;
         // Custom multi-lane porte-cochere motor courts handle their own pavement and markings
-        if (/^(bellagio|caesars palace|the cosmopolitan|aria|wynn las vegas|encore|the venetian|mgm grand|mandalay bay)$/i.test(st.name ?? '')) continue;
+        if (/^(bellagio|caesars palace|the cosmopolitan|aria|wynn las vegas|encore|the venetian|the palazzo|paris las vegas|mgm grand|mandalay bay)$/i.test(st.name ?? '')) continue;
         const e = graph.edges[st.edge];
         if (!e) continue;
         const W = e.lanes.length * e.laneWidth;

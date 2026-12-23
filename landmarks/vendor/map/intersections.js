@@ -3,6 +3,7 @@ import { boundaryLine, sample } from './lanegraph.js';
 import { rebuildMovements } from './movements.js';
 import { isStripChannelizedLeft, isStripEdge, isWynnGateJunction, wynnCrossingIds } from '../../../world/strip-streets.mjs';
 import { alignMappedCrossing, alignSouthStripCrossing, isMandalayLaneFan } from '../../../world/south-strip-roads.mjs';
+import { isParisRing } from '../../../world/paris-drive-roads.mjs';
 import { CROSSWALK_OFFSET, crossingStation } from '../../../world/road-crossings.mjs';
 export function planIntersections(data, g) {
     const waysAt = new Map();
@@ -13,7 +14,11 @@ export function planIntersections(data, g) {
         if (!waysAt.has(n)) waysAt.set(n, new Set());
         waysAt.get(n).add(e.way.id);
     }
+    // Cars merge into and leave the Arc ring through its own short lane connectors.
+    const ringNodes = new Set();
+    for (const e of g.edges) if (isParisRing(e.way)) ringNodes.add(e.fromNode).add(e.toNode);
     const isJunction = (n)=>{
+        if (ringNodes.has(n)) return false;
         const node = g.nodes.get(n);
         const ws = waysAt.get(n);
         if (node.inEdges.length && node.inEdges.every((i)=>g.edges[i].next !== undefined)) return false;
@@ -389,6 +394,10 @@ export function planIntersections(data, g) {
         const yieldTo = new Map();
         let conflicts = 0;
         const segCross = (a, b, c, d)=>{
+            if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) ||
+                Math.max(c[0], d[0]) < Math.min(a[0], b[0]) ||
+                Math.max(a[1], b[1]) < Math.min(c[1], d[1]) ||
+                Math.max(c[1], d[1]) < Math.min(a[1], b[1])) return false;
             const s1x = b[0] - a[0], s1z = b[1] - a[1], s2x = d[0] - c[0], s2z = d[1] - c[1], den = -s2x * s1z + s1x * s2z;
             if (Math.abs(den) < 1e-6) return false;
             const s = (-s1z * (a[0] - c[0]) + s1x * (a[1] - c[1])) / den, t = (s2x * (a[1] - c[1]) - s2z * (a[0] - c[0])) / den;

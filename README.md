@@ -25,7 +25,7 @@ Links can include a view and theme, for example `/#theme=night&view=sphere` or `
 
 ## Bellagio and Paris
 
-Under **Places → Streets & bridges**, choose [Bellagio arrival drive](http://localhost:8080/#theme=night&view=bellagio-drive), [Bellagio & Paris intersection](http://localhost:8080/#theme=night&view=bellagio-paris), [Bellagio turn lanes](http://localhost:8080/#theme=night&view=bellagio-signals), or [Paris Drive & the Arc](http://localhost:8080/#theme=golden&view=paris-drive). Press **H** for an unobstructed view.
+Under **Places → Streets & bridges**, choose [Bellagio arrival drive](http://localhost:8080/#theme=night&view=bellagio-drive), [Bellagio & Paris intersection](http://localhost:8080/#theme=night&view=bellagio-paris), [Bellagio turn lanes](http://localhost:8080/#theme=night&view=bellagio-signals), [Paris Drive & the Arc](http://localhost:8080/#theme=golden&view=paris-drive), or [Harmon & the Strip](http://localhost:8080/#theme=day&view=harmon-strip). Press **H** for an unobstructed view.
 
 The two signals share a short stretch of Las Vegas Boulevard. The local plan in `world/bellagio-paris.mjs` uses lane boundaries, movement splines and the simulated phases. The south crossing follows mapped crossing nodes 3783743617 and 3783743618. Curb radii, signal supports, turn-bay taper length, paint, and portal structures are visual estimates. The signal timings are simulated.
 
@@ -45,7 +45,7 @@ The detailed models and 23,764 building footprints were imported from `abrhamhab
 
 Original building polygons, heights and geographic origin are retained. The custom layer projects source east/up/south metres into MapLibre's Mercator frame, including animated instances. The source renderer's building ownership rules suppress the plain building masses beneath detailed models. Google raster streets, satellite and traffic retain their existing coordinates.
 
-The Google raster basemap supplies imagery. The OpenStreetMap-based snapshot supplies road geometry, lane tags, and bridge levels for the 3D scene and simulator. The renderer estimates lane boundaries and deck elevations from those tags. Google's [road-level map details](https://developers.google.com/maps/comms/msa-road-level-details) are available for display, and the [Navigation SDK](https://developers.google.com/maps/documentation/navigation/android-sdk/tbt-feed#lane_guidance) exposes turn directions and recommendations per lane.
+The OpenStreetMap-based snapshot supplies ground polygons, road geometry, lane tags, and bridge levels for the close-up city and simulator. The renderer estimates lane boundaries and deck elevations from those tags. The overview, satellite, traffic and fallback street views use Google imagery. Google's [road-level map details](https://developers.google.com/maps/comms/msa-road-level-details) are available for display, and the [Navigation SDK](https://developers.google.com/maps/documentation/navigation/android-sdk/tbt-feed#lane_guidance) exposes turn directions and recommendations per lane.
 
 The road elevation solver and lane graph provide both the rendered decks and vehicle paths. Bridge supports are placed around lower carriageways, including raised ramps beneath a flyover. Manual vehicles interpolate grade on their current level and can follow connected ramps.
 
@@ -62,6 +62,6 @@ The driving check runs 69 rides across four vehicle types and four profiles, che
 
 ## Local configuration
 
-Copy `config.example.js` to `config.local.js` for the existing optional Google API key configuration, or use **Layers → Google map settings**. Local config and `.env` files remain ignored by Git. The current ground map uses the existing Google raster tile sources; the 3D landmarks are custom models rather than Google photorealistic 3D tiles.
+Copy `config.example.js` to `config.local.js` for the optional Google API key configuration, or use **Layers → Google map settings**. Local config and `.env` files are ignored by Git. The 3D landmarks are custom models.
 
 Map imagery © Google. Building footprint data © OpenStreetMap contributors (ODbL).

@@ -100,7 +100,7 @@ export function routeIndex(g) {
         costs
     };
 }
-function findRoute(g, idx, from, goal, heur, banned, allow) {
+function findRoute(g, idx, from, goal, heur, banned, allow, at) {
     const L = g.lanes, n = L.length, best = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), done = new Uint8Array(n);
     const heap = [];
     const push = (f, v)=>{
@@ -150,8 +150,9 @@ function findRoute(g, idx, from, goal, heur, banned, allow) {
         return Math.hypot(p[0] - home[0], p[1] - home[1]) > 220 && Math.hypot(p[0] - heur[0], p[1] - heur[1]) > 220 ? 6 : 1;
     };
     for (const s of from)if (!banned.has(s)) {
-        best[s] = 0;
-        push(h(s), s);
+        // Prefer the lane the car is standing in over its neighbours.
+        best[s] = at ? 3 * distanceTo(L[s].line, at) : 0;
+        push(best[s] + h(s), s);
     }
     while(heap.length){
         const [, v] = pop();
@@ -184,7 +185,7 @@ function findRoute(g, idx, from, goal, heur, banned, allow) {
     }
     return null;
 }
-function assemble(g, idx, edges, startLane, endEdgeS) {
+function assemble(g, idx, edges, startLane, endEdgeS, permits = () => true, goal = () => true, at = null) {
     const L = g.lanes, E = g.edges;
     const raw = {
         xs: [],
@@ -216,11 +217,12 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
     const reach = new Map(), fewest = new Map();
     const reachKey = (k, l)=>k * 400000 + l;
     const through = (k, l)=>{
-        if (k >= edges.length - 1) return 0;
+        if (!permits(l)) return Infinity;
+        if (k >= edges.length - 1) return goal(L[l]) ? 0 : Infinity;
         let best = Infinity;
         for (const c of L[l].next){
             const t = L[c].next[0];
-            if (t !== undefined && L[t].edge === edges[k + 1]) best = Math.min(best, fewest.get(reachKey(k + 1, t)) ?? Infinity);
+            if (t !== undefined && permits(c) && L[t].edge === edges[k + 1]) best = Math.min(best, fewest.get(reachKey(k + 1, t)) ?? Infinity);
         }
         return best;
     };
@@ -230,7 +232,7 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
             let most = 0;
             if (k < edges.length - 1) for (const c of L[l].next){
                 const t = L[c].next[0];
-                if (t !== undefined && L[t].edge === edges[k + 1]) most = Math.max(most, 1 + (reach.get(reachKey(k + 1, t)) ?? 0));
+                if (t !== undefined && permits(c) && permits(t) && L[t].edge === edges[k + 1]) most = Math.max(most, 1 + (reach.get(reachKey(k + 1, t)) ?? 0));
             }
             reach.set(reachKey(k, l), most);
         }
@@ -249,7 +251,7 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
         let best = null, low = Infinity, top = -1, score = Infinity;
         for (const c of L[l].next){
             const t = L[L[c].next[0]];
-            if (!t || t.edge !== nextEdge) continue;
+            if (!t || !permits(c) || !permits(t.id) || t.edge !== nextEdge) continue;
             const n = fewest.get(reachKey(k + 1, t.id)) ?? Infinity, r = reach.get(reachKey(k + 1, t.id)) ?? 0;
             const s = Math.abs(E[nextEdge].lanes.indexOf(t.id) - at) + (L[c].movement === 'through' ? 0 : 0.5);
             if (n < low || n === low && (r > top || r === top && s < score)) {
@@ -263,8 +265,12 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
     };
     const horizon = (l, k, s)=>{
         let lane = l, j = k, dist = L[l].line.length - s;
-        for(; j < edges.length - 1; j++){
-            const c = onward(lane, j);
+        for(; j < edges.length; j++){
+            // The curb lane at the destination is a deadline too: move over before the stop.
+            const arriving = j === edges.length - 1;
+            if (arriving && (endEdgeS === null || through(j, lane) === 0)) return null;
+            if (arriving) dist -= Math.max(0, L[lane].line.length - endEdgeS);
+            const c = arriving ? null : onward(lane, j);
             if (c === null) {
                 const edge = edgeOf(j), me = edge.lanes.indexOf(lane);
                 let low = Infinity, bestD = Infinity, top = -1, dir = 0;
@@ -370,7 +376,8 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
         });
     };
     let startBest = startLane, startLow = through(0, startLane), startReach = reach.get(reachKey(0, startLane)) ?? 0;
-    for (const l of edgeOf(0).lanes){
+    // A parked car has to pull out of the lane it is standing in.
+    if (!at) for (const l of edgeOf(0).lanes){
         const n = through(0, l), r = reach.get(reachKey(0, l)) ?? 0;
         if (n < startLow || n === startLow && r > startReach) {
             startLow = n;
@@ -381,10 +388,10 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
     let spot = {
         lane: startBest,
         k: 0,
-        s: 0
+        s: at ? Math.min(stationNear(L[startBest].line, at), Math.max(0, L[startBest].line.length - 1)) : 0
     };
     {
-        const p = sample(L[startBest].line, 0);
+        const p = sample(L[startBest].line, spot.s);
         push(p.x, p.z, p.y, edgeOf(0).mph * 0.447);
     }
     for(let guard = 0; guard < 400; guard++){
@@ -500,23 +507,16 @@ function assemble(g, idx, edges, startLane, endEdgeS) {
             s: B.r.s
         };
     }
+    if (!goal(L[spot.lane])) return null;
     if (endEdgeS !== null) {
         const line = L[spot.lane].line, overshoot = Math.max(0, line.length - endEdgeS);
-        if (overshoot > 1 && raw.cum.length) {
-            const stop = atEnd() - overshoot;
-            while(raw.cum.length > 2 && raw.cum[raw.cum.length - 1] > stop){
-                raw.cum.pop();
-                raw.xs.pop();
-                raw.zs.pop();
-                raw.ys.pop();
-                raw.mps.pop();
-                raw.laneIds.pop();
-            }
+        if (overshoot > 0.15 && raw.cum.length) {
+            endAt(raw, atEnd() - overshoot);
         }
     }
     return raw;
 }
-function finish(g, idx, raw, edges, lanes, onRoad) {
+function finish(g, idx, raw, edges, lanes, onRoad, relaxPasses = 800) {
     const total = raw.cum[raw.cum.length - 1] ?? 0, n = Math.max(2, Math.ceil(total));
     let xs = new Float64Array(n + 1), zs = new Float64Array(n + 1);
     const mps = new Float64Array(n + 1), raised = new Uint8Array(n + 1), heights = new Float64Array(n + 1), laneOf = new Int32Array(n + 1);
@@ -527,7 +527,7 @@ function finish(g, idx, raw, edges, lanes, onRoad) {
         const f = (s - raw.cum[j]) / (raw.cum[j + 1] - raw.cum[j] || 1);
         xs[i] = raw.xs[j] + (raw.xs[j + 1] - raw.xs[j]) * f;
         zs[i] = raw.zs[j] + (raw.zs[j + 1] - raw.zs[j]) * f;
-        mps[i] = Math.max(raw.mps[j], 9);
+        mps[i] = raw.mps[j];
         laneOf[i] = raw.laneIds[j] ?? -1;
         raised[i] = raw.ys[j] >= 500 ? 1 : 0;
         {
@@ -578,7 +578,7 @@ function finish(g, idx, raw, edges, lanes, onRoad) {
         }
     };
     let touched = null;
-    for(let k = 0; k < 800 && n > 8; k++){
+    for(let k = 0; k < relaxPasses && n > 8; k++){
         const hot = new Uint8Array(n + 1);
         let any = false;
         for(let i = 3; i <= n - 3; i++)if (radiusAt(i) < TARGET) {
@@ -677,11 +677,34 @@ function finish(g, idx, raw, edges, lanes, onRoad) {
     };
 }
 export function planPath(g, idx, req) {
-    const L = g.lanes, banned = new Set(), onRoad = roadMask(g, true);
+    const L = g.lanes, onRoad = roadMask(g, true);
+    const alternatives = [new Set()], tried = new Set(['']);
+    const problemSpots = (path)=>{
+        const spots = [];
+        if (path.tightest.r < 4.5) spots.push([path.tightest.x, path.tightest.z]);
+        for(let i = 0; i < path.xs.length; i++) {
+            if (path.raised[i] || onRoad(path.xs[i], path.zs[i], 0.4)) continue;
+            spots.push([path.xs[i], path.zs[i]]);
+            i += 40;
+        }
+        return spots;
+    };
+    const tryGeometry = (raw, edges, lanes)=>{
+        const path = finish(g, idx, raw, edges, lanes, onRoad);
+        const spots = problemSpots(path);
+        if (spots.some(([x, z])=>!onRoad(x, z, 0.4))) {
+            // A long smoothing pass can pull a hairpin inside its paved loop.
+            const shorter = finish(g, idx, raw, edges, lanes, onRoad, 120);
+            const remaining = problemSpots(shorter);
+            if (remaining.length < spots.length) return { path: shorter, spots: remaining };
+        }
+        return { path, spots };
+    };
     let best = null, bestBad = Infinity;
-    for(let attempt = 0; attempt < 6; attempt++){
-        const lanes = findRoute(g, idx, req.from, req.goal, req.heur, banned, req.allow);
-        if (!lanes) break;
+    for(let attempt = 0; attempt < Math.min(10, alternatives.length); attempt++){
+        const banned = alternatives[attempt];
+        const lanes = findRoute(g, idx, req.from, req.goal, req.heur, banned, req.allow, req.at);
+        if (!lanes) continue;
         const edges = [];
         for (const id of lanes){
             const l = L[id];
@@ -690,37 +713,49 @@ export function planPath(g, idx, req) {
         }
         const last = L[lanes[lanes.length - 1]];
         const stopS = req.stopS ? req.stopS(last) : null;
-        const raw = (edges.length ? assemble(g, idx, edges, firstRealLane(g, lanes), stopS) : null) ?? literal(g, idx, lanes, stopS);
+        const permits = id => !banned.has(id) && (!req.allow || req.allow(L[id]));
+        const assembled = edges.length ? assemble(g, idx, edges, req.at && !L[lanes[0]].connector ? lanes[0] : firstRealLane(g, lanes), stopS, permits, req.goal, L[lanes[0]].connector ? null : req.at) : null;
+        const raw = assembled ?? literal(g, idx, lanes, stopS);
         if (raw.cum.length < 2) break;
-        const path = finish(g, idx, raw, edges, lanes, onRoad);
-        const spots = [];
-        if (path.tightest.r < 4.5) spots.push([
-            path.tightest.x,
-            path.tightest.z
-        ]);
-        for(let i = 0; i < path.xs.length; i += 3)if (!path.raised[i] && !onRoad(path.xs[i], path.zs[i], 0.45)) {
-            spots.push([
-                path.xs[i],
-                path.zs[i]
-            ]);
-            i += 40;
+        let result = tryGeometry(raw, edges, lanes);
+        if (result.spots.length && assembled) {
+            // An inferred lane change can cut across a narrow motor court.
+            // Give the mapped lane connectors a chance before banning the street.
+            const mapped = literal(g, idx, lanes, stopS);
+            if (mapped.cum.length >= 2) {
+                const direct = tryGeometry(mapped, edges, lanes);
+                if (direct.spots.length < result.spots.length) result = direct;
+            }
         }
-        if (spots.length < bestBad) {
+        const { path, spots } = result;
+        if (spots.length < bestBad || spots.length === bestBad && path.tightest.r > best.tightest.r) {
             best = path;
             bestBad = spots.length;
         }
         if (!spots.length) return path;
-        let struck = 0;
+        const nearby = [];
         for (const id of lanes){
             const l = L[id];
             if (req.from.includes(id) || req.goal(l)) continue;
             const near = !l.connector && l.line.length > 12 ? 5 : 14;
             if (spots.some(([x, z])=>l.line.pts.some((p)=>Math.hypot(p[0] - x, p[1] - z) < near))) {
-                banned.add(id);
-                struck++;
+                nearby.push(l);
             }
         }
-        if (!struck) break;
+        // Try each nearby turn on its own. Banning the whole area can also
+        // remove the driveway that a car needs to take to another exit.
+        nearby.sort((a, b)=>Number(b.connector) - Number(a.connector));
+        const retries = [];
+        for (const lane of nearby) {
+            const next = new Set([...banned, lane.id]);
+            const key = [...next].sort((a, b)=>a - b).join(',');
+            if (tried.has(key)) continue;
+            tried.add(key);
+            retries.push(next);
+        }
+        // Explore the next obstruction when a detour already cleared the first.
+        if (banned.size === 1) alternatives.splice(attempt + 1, 0, ...retries.slice(0, 3));
+        else alternatives.push(...retries);
     }
     return best;
 }
@@ -752,7 +787,11 @@ function literal(g, idx, lanes, stopS) {
     };
     let carried = 0;
     lanes.forEach((id, k)=>{
-        const l = L[id], before = L[lanes[k - 1]], after = L[lanes[k + 1]], mps = (g.edges[l.edge]?.mph ?? 25) * 0.447, line = l.line;
+        const l = L[id], before = L[lanes[k - 1]], after = L[lanes[k + 1]], line = l.line;
+        const mph = l.connector
+            ? Math.min(g.edges[before?.edge]?.mph ?? 25, g.edges[after?.edge]?.mph ?? 25)
+            : g.edges[l.edge]?.mph ?? 25;
+        const mps = mph * 0.447;
         const lift = line.y.some((v)=>v > 2.5) ? 1000 : 0;
         curLane = l.connector ? -1 : id;
         if (l.connector && (l.movement === 'left' || l.movement === 'right' || l.movement === 'uturn')) raw.turns.push({
@@ -787,16 +826,41 @@ function literal(g, idx, lanes, stopS) {
     });
     if (stopS !== null) {
         const line = L[lanes[lanes.length - 1]].line, over = Math.max(0, line.length - stopS), stop = (raw.cum[raw.cum.length - 1] ?? 0) - over;
-        while(raw.cum.length > 2 && raw.cum[raw.cum.length - 1] > stop){
-            raw.cum.pop();
-            raw.xs.pop();
-            raw.zs.pop();
-            raw.ys.pop();
-            raw.mps.pop();
-            raw.laneIds.pop();
-        }
+        endAt(raw, stop);
     }
     return raw;
+}
+// End a path at the stop itself, not at the last mapped node before it. Long straight drives have few nodes.
+function endAt(raw, stop) {
+    let past = null;
+    while (raw.cum.length > 1 && raw.cum.at(-1) > stop) {
+        past = {};
+        for (const key of ['xs', 'zs', 'ys', 'mps', 'cum', 'laneIds']) past[key] = raw[key].pop();
+    }
+    const from = raw.cum.length - 1;
+    if (!past || stop - raw.cum[from] < 0.15) return;
+    const t = (stop - raw.cum[from]) / (past.cum - raw.cum[from]);
+    for (const key of ['xs', 'zs', 'ys']) raw[key].push(raw[key][from] + (past[key] - raw[key][from]) * t);
+    raw.cum.push(stop);
+    raw.mps.push(past.mps);
+    raw.laneIds.push(past.laneIds);
+}
+function distanceTo(line, at) {
+    const p = sample(line, stationNear(line, at));
+    return Math.hypot(p.x - at[0], p.z - at[1]);
+}
+function stationNear(line, [x, z]) {
+    let best = Infinity, s = 0;
+    for (let i = 0; i + 1 < line.pts.length; i++) {
+        const [ax, az] = line.pts[i], [bx, bz] = line.pts[i + 1], dx = bx - ax, dz = bz - az;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+        const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
+        if (d < best) {
+            best = d;
+            s = line.cum[i] + t * (line.cum[i + 1] - line.cum[i]);
+        }
+    }
+    return s;
 }
 function firstRealLane(g, lanes) {
     const L = g.lanes;
@@ -877,7 +941,9 @@ export class Driver {
     setProfile(profile) {
         this.profile = profile;
         const { limit, curve, cum } = this.path, sp = this.speed, n = sp.length - 1;
-        for(let i = 0; i <= n; i++)sp[i] = Math.min(limit[i] * profile.speed, Math.sqrt(profile.side / Math.max(Math.abs(curve[i]), 1e-4)));
+        // Longer wheelbases need more steering travel for the same bend.
+        const side = profile.side * Math.min(1, 3.3 / this.dims.wheelbase);
+        for(let i = 0; i <= n; i++)sp[i] = Math.min(limit[i] * profile.speed, Math.sqrt(side / Math.max(Math.abs(curve[i]), 1e-4)));
         sp[n] = 0;
         for(let i = n - 1; i >= 0; i--)sp[i] = Math.min(sp[i], Math.sqrt(sp[i + 1] * sp[i + 1] + 2 * profile.brake * (cum[i + 1] - cum[i])));
     }
@@ -1039,16 +1105,23 @@ export class Driver {
         if (Math.abs(this.offTarget - this.off) > 0.3) {
             if (tactic === 'Cruising' || tactic === 'Following') tactic = 'Passing';
         }
-        const a = Math.min(i, p.xs.length - 1);
-        const tx = Math.sin(p.heading[a]), tz = Math.cos(p.heading[a]);
+        const fraction = (s, at)=>Math.min(1, Math.max(0, (s - p.cum[at]) / (p.cum[at + 1] - p.cum[at] || 1)));
+        const tNow = fraction(this.progress, i);
+        const xNow = p.xs[i] + (p.xs[i + 1] - p.xs[i]) * tNow;
+        const zNow = p.zs[i] + (p.zs[i + 1] - p.zs[i]) * tNow;
+        const dh = p.heading[i + 1] - p.heading[i];
+        const heading = p.heading[i] + Math.atan2(Math.sin(dh), Math.cos(dh)) * tNow;
+        const tx = Math.sin(heading), tz = Math.cos(heading);
         const nx = tz, nz = -tx;
-        const ex = this.x - p.xs[a], ez = this.z - p.zs[a];
+        const ex = this.x - xNow, ez = this.z - zNow;
         const error = ex * nx + ez * nz - this.off;
         const slope = this.v > 1 ? Math.atan2(this.offRate, this.v) : 0;
-        const headErr = Math.atan2(Math.sin(this.yaw - p.heading[a] - slope), Math.cos(this.yaw - p.heading[a] - slope));
+        const headErr = Math.atan2(Math.sin(this.yaw - heading - slope), Math.cos(this.yaw - heading - slope));
         const speedish = Math.max(this.v, 2);
-        const ahead = this.indexAt(this.progress + speedish * 0.22);
-        const k = p.curve[ahead] - 1.1 / (speedish * speedish * 0.1 + 2) * error - 1.9 / (speedish * 0.3 + 1.2) * headErr;
+        const lookAhead = this.progress + speedish * 0.22;
+        const ahead = this.indexAt(lookAhead);
+        const bend = p.curve[ahead] + (p.curve[ahead + 1] - p.curve[ahead]) * fraction(lookAhead, ahead);
+        const k = bend - 1.1 / (speedish * speedish * 0.1 + 2) * error - 1.9 / (speedish * 0.3 + 1.2) * headErr;
         const maxK = 1 / MIN_TURN_RADIUS;
         const steerWant = Math.atan(this.dims.wheelbase * Math.max(-maxK, Math.min(maxK, k)));
         const rate = 2.2 * dt;
@@ -1141,7 +1214,7 @@ export function laneAt(g, x, z, yaw, reach = 12) {
     const out = [];
     const hx = Math.sin(yaw), hz = Math.cos(yaw);
     for (const l of g.lanes){
-        if (l.connector || !l.next.length || g.edges[l.edge]?.internal) continue;
+        if (l.connector || !l.next.length && !l.pullUp || g.edges[l.edge]?.internal) continue;
         const P = l.line.pts, a0 = P[0];
         if (Math.abs(a0[0] - x) > 500 || Math.abs(a0[1] - z) > 500) continue;
         for(let i = 0; i + 1 < P.length; i++){

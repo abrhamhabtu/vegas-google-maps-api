@@ -14,8 +14,31 @@ import { buildLuxor } from './luxor.js';
 import { buildMandalayBay } from './mandalay-bay.js';
 import { stripModels } from './landmark-models.js';
 import { buildBellagioArchitecture, claimBellagioBridgeBuildings, isBellagioSkybridgeWalk } from './bellagio-drive-roads.mjs';
+import { Chunked } from '../landmarks/vendor/map/geom.js';
+import { flatMaterial, ORDER } from '../landmarks/vendor/map/materials.js';
+import { isMappedBoulevardIsland, isWynnGateMedian } from './strip-streets.mjs';
 
 const THREE = window.THREE;
+
+function buildLandCover(data) {
+  const group = new THREE.Group();
+  group.name = 'Mapped land cover';
+  const kinds = {
+    water: { chunks: new Chunked(900), color: 'water', order: ORDER.water },
+    park: { chunks: new Chunked(900), color: 'park', order: ORDER.landuse },
+    golf: { chunks: new Chunked(900), color: 'park', order: ORDER.landuse },
+  };
+  for (const area of data.areas) {
+    const { k, pts } = area;
+    if (k === 'park' && (isMappedBoulevardIsland(area) || isWynnGateMedian(area))) continue;
+    const layer = kinds[k];
+    if (layer && pts.length >= 3) layer.chunks.at(...pts[0]).polygon(pts, -0.04);
+  }
+  for (const [name, { chunks, color, order }] of Object.entries(kinds)) {
+    for (const mesh of chunks.meshes(flatMaterial(color), name, order)) group.add(mesh);
+  }
+  return group;
+}
 
 /** Runs one builder and records it in the Performance timeline (DevTools → Performance → Timings). */
 function stage(label, build) {
@@ -56,7 +79,9 @@ export async function buildCity(data, engine) {
 
   const buildings = new THREE.Group(), roads = new THREE.Group(), detail = new THREE.Group();
   buildings.name = 'Vegas buildings'; roads.name = 'Street network'; detail.name = 'City life';
-  engine.attach?.({ buildings, roads, detail });
+  const landCover = buildLandCover(data);
+  engine.attach?.({ buildings, roads, detail, landCover });
+  engine.reveal?.('ground', landCover);
 
   engine.progress('Mapping the Strip…', 0.1);
   const graph = stage('lane graph', () => buildLaneGraph(data));
@@ -176,5 +201,5 @@ export async function buildCity(data, engine) {
     performance.mark('scene:details complete');
   }
 
-  return { graph, buildings, roads, detail, bridgeDecks: roadOutput.bridgeDecks, heightAt, finishDetails };
+  return { graph, buildings, roads, detail, landCover, bridgeDecks: roadOutput.bridgeDecks, heightAt, finishDetails };
 }

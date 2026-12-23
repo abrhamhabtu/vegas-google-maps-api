@@ -12,7 +12,7 @@ const files = [
   'map/surfaces', 'map/buildings', 'places', 'landmarks/landmarks',
   'landmarks/resorts', 'landmarks/arenas', 'landmarks/guitar',
   'landmarks/construction', 'landmarks/sheen', 'landmarks/details',
-  'landmarks/welcome',
+  // The locally modeled Welcome sign uses the National Register elevations.
   'map/lanegraph', 'map/movements', 'map/intersections', 'map/roads', 'map/signalplan',
   'map/valetstops', 'map/valets', 'map/trees', 'map/citylights', 'map/streetscape',
   'map/skybridges', 'map/names', 'landmarks/signs',
@@ -21,12 +21,6 @@ const files = [
 
 for (const file of files) {
   let original = await readFile(join(source, 'src', file + '.ts'), 'utf8');
-  if (file === 'landmarks/welcome') {
-    // Import the sign at its OSM node; Google's map already supplies its median lot.
-    original = original.slice(0, original.indexOf('/** Find the two Las Vegas Blvd'))
-      .replace(/import .* from '..\/map\/(?:lanegraph|trees)';\n/g, '')
-      .replace('grp.add(medianLot(g, sx, sz));', '');
-  }
   if (file === 'sim/fleet') {
     original = "import { sameRoadLevel } from '../../../world/road-surface.mjs';\n" + original;
     // A car retains its deck when entering manual mode. Nearby traffic on a

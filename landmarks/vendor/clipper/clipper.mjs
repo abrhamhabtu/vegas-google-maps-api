@@ -6235,20 +6235,6 @@ const clipper = /***************************************************************
 		}
 	}
 
-	ClipperLib.Clipper.prototype.FixupFirstLefts3 = function (OldOutRec, NewOutRec)
-	{
-		//same as FixupFirstLefts1 but doesn't call Poly2ContainsPoly1()
-		var outRec;
-		var firstLeft;
-		for (var i = 0, ilen = this.m_PolyOuts.length; i < ilen; i++)
-		{
-			outRec = this.m_PolyOuts[i];
-			firstLeft = ClipperLib.Clipper.ParseFirstLeft(outRec.FirstLeft);
-			if (outRec.Pts !== null && firstLeft === OldOutRec)
-				outRec.FirstLeft = NewOutRec;
-		}
-	}
-
 	ClipperLib.Clipper.ParseFirstLeft = function (FirstLeft)
 	{
 		while (FirstLeft !== null && FirstLeft.Pts === null)
@@ -6339,9 +6325,8 @@ const clipper = /***************************************************************
 				if (holeStateRec === outRec2)
 					outRec1.FirstLeft = outRec2.FirstLeft;
 				outRec2.FirstLeft = outRec1;
-				//fixup FirstLeft pointers that may need reassigning to OutRec1
-				if (this.m_UsingPolyTree)
-					this.FixupFirstLefts3(outRec2, outRec1);
+				// ParseFirstLeft follows this redirect because outRec2.Pts is null.
+				// Scanning every polygon here cannot find outRec2 and is quadratic.
 			}
 		}
 	};

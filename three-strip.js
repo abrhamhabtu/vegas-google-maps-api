@@ -36,7 +36,13 @@ const fleetModulePromise = import('./world/fleet-runtime.js');
 
 // Sub-millisecond cooperative yield (avoids 4 ms+ nested setTimeout browser clamping during road build).
 const fastYield = (() => {
-  if (typeof window.scheduler?.yield === 'function') return () => window.scheduler.yield();
+  // A background tab can hold a yield back indefinitely, which froze loading at "Paving the streets".
+  // Whichever comes first, the yield or the timer, lets the build go on.
+  if (typeof window.scheduler?.yield === 'function') return () => new Promise(resolve => {
+    const timer = setTimeout(resolve, 250);
+    const go = () => { clearTimeout(timer); resolve(); };
+    window.scheduler.yield().then(go, go);
+  });
   if (typeof MessageChannel !== 'undefined') {
     const channel = new MessageChannel();
     const queue = [];
@@ -76,6 +82,7 @@ window.createVegasThreeLayer = function() {
   const frustum = new THREE.Frustum(), mvp = new THREE.Matrix4(), target = new THREE.Vector3();
   let renderer, map, city, runtime, timer, simulationTimer, abortController, shadows;
   let disposed = false, visible = true, detailed = true, labelsEnabled = true, ready = false, detailsPending = false;
+  let landCoverVisible = false;
   let lastRender = 0, lastTick = 0, animationTime = 0, simulationTime = 0;
   let themeName = 'day';
 
@@ -104,7 +111,8 @@ window.createVegasThreeLayer = function() {
     parts = groups;
     groups.buildings.visible = visible;
     groups.roads.visible = groups.detail.visible = detailed;
-    scene.add(groups.buildings, groups.roads, groups.detail);
+    groups.landCover.visible = landCoverVisible;
+    scene.add(groups.landCover, groups.buildings, groups.roads, groups.detail);
   }
   function reveal(phase, addedRoot) {
     if (disposed || !parts) return;
@@ -279,6 +287,12 @@ window.createVegasThreeLayer = function() {
     },
     areStreetsVisible() {
       return detailed;
+    },
+    setLandCoverVisible(next) {
+      if (landCoverVisible === next) return;
+      landCoverVisible = next;
+      if (parts) parts.landCover.visible = next;
+      requestFrame();
     },
     setStreetsVisible(next) {
       detailed = next;

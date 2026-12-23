@@ -1,82 +1,19 @@
 // Adapted from abrhamhabtu/vegas-strip-v2; see landmarks/PROVENANCE.md.
 const THREE = window.THREE;
 import { Chunked, Soup, cellKey, convexHull, hash, normals, offsetLine, slice } from './geom.js';
-import { boundaryAt, boundaryLine as rawBoundaryLine, edgeLine as rawEdgeLine, makeLine, offset, offsetBy, roadMask, sample } from './lanegraph.js';
+import { boundaryAt, boundaryLine as rawBoundaryLine, cornerFillets, edgeLine as rawEdgeLine, makeLine, offset, offsetBy, roadMask, sample } from './lanegraph.js';
+import { finishLanePavement } from '../../../world/lane-pavement.mjs';
+import { smoothCenterline } from '../../../world/lane-folds.mjs';
 
-const visRefCache = new WeakMap();
-function smoothVisRef(e) {
-    let cached = visRefCache.get(e);
-    if (cached) return cached;
-    const ref = e.ref, pts = ref.pts, ys = ref.y, n = pts.length;
-    if (n < 3 || e.southStrip || e.stripCorridor || e.joinAcross || e.rampJoin) {
-        visRefCache.set(e, ref);
-        return ref;
-    }
-    const tangents = new Array(n);
-    for (let i = 1; i < n - 1; i++) {
-        const ax = pts[i][0] - pts[i - 1][0], az = pts[i][1] - pts[i - 1][1], la = Math.hypot(ax, az) || 1;
-        const bx = pts[i + 1][0] - pts[i][0], bz = pts[i + 1][1] - pts[i][1], lb = Math.hypot(bx, bz) || 1;
-        if ((ax * bx + az * bz) / (la * lb) < 0.25) { tangents[i] = null; continue; }
-        const ux = ax / la + bx / lb, uz = az / la + bz / lb, lu = Math.hypot(ux, uz) || 1;
-        tangents[i] = [ux / lu, uz / lu];
-    }
-    const chordDir = (i, j)=>{
-        const dx = pts[j][0] - pts[i][0], dz = pts[j][1] - pts[i][1], l = Math.hypot(dx, dz) || 1;
-        return [dx / l, dz / l];
-    };
-    const d0 = chordDir(0, 1), d1 = chordDir(n - 2, n - 1);
-    const reflect = (d, t)=>{
-        if (!t) return d;
-        const k = 2 * (d[0] * t[0] + d[1] * t[1]);
-        const rx = k * d[0] - t[0], rz = k * d[1] - t[1], rl = Math.hypot(rx, rz) || 1;
-        return (rx * d[0] + rz * d[1]) / rl > 0.4 ? [rx / rl, rz / rl] : d;
-    };
-    tangents[0] = reflect(d0, tangents[1]);
-    tangents[n - 1] = reflect(d1, tangents[n - 2]);
-    const outPts = [], outY = [];
-    for (let i = 0; i < n - 1; i++) {
-        const p0 = pts[i], p1 = pts[i + 1], y0 = ys[i], y1 = ys[i + 1];
-        const dx = p1[0] - p0[0], dz = p1[1] - p0[1], L = Math.hypot(dx, dz);
-        outPts.push(p0);
-        outY.push(y0);
-        if (L > 2.2) {
-            const ux = dx / L, uz = dz / L;
-            const ta = tangents[i] ?? [ux, uz], tb = tangents[i + 1] ?? [ux, uz];
-            if (ta[0] * ux + ta[1] * uz < 0.9965 || tb[0] * ux + tb[1] * uz < 0.9965) {
-                const steps = Math.max(2, Math.min(8, Math.ceil(L / 2.2)));
-                const s = L * 0.36;
-                for (let k = 1; k < steps; k++) {
-                    const u = k / steps, u2 = u * u, u3 = u2 * u;
-                    const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
-                    outPts.push([
-                        h00 * p0[0] + h10 * ta[0] * s + h01 * p1[0] + h11 * tb[0] * s,
-                        h00 * p0[1] + h10 * ta[1] * s + h01 * p1[1] + h11 * tb[1] * s
-                    ]);
-                    outY.push(y0 + (y1 - y0) * u);
-                }
-            }
-        }
-    }
-    outPts.push(pts[n - 1]);
-    outY.push(ys[n - 1]);
-    const vis = makeLine(outPts, outY);
-    if (vis.length > 1e-6 && ref.length > 0) {
-        const scale = ref.length / vis.length;
-        for (let i = 0; i < vis.cum.length; i++) vis.cum[i] *= scale;
-        vis.length = ref.length;
-    }
-    visRefCache.set(e, vis);
-    return vis;
-}
 function edgeLine(e, f) {
-    const ref = smoothVisRef(e);
+    const ref = smoothCenterline(e, makeLine);
     if (ref === e.ref) return rawEdgeLine(e, f);
     const line = offsetBy(ref, f, e.mitreStart, e.mitreEnd);
     line.reference = ref;
     return line;
 }
 function boundaryLine(e, i) {
-    const ref = smoothVisRef(e);
+    const ref = smoothCenterline(e, makeLine);
     return ref === e.ref ? rawBoundaryLine(e, i) : edgeLine(e, (at)=>boundaryAt(e, i, at));
 }
 import { planIntersections } from './intersections.js';
@@ -85,9 +22,9 @@ import { arrowMarking, dashRuns, offsetStation, widestClearSpan, zebraBars } fro
 import { CROSSWALK_HALF, CROSSWALK_OFFSET, crossingStation, guideClearsCrossing, paintSpans, planCrossingPaint } from '../../../world/road-crossings.mjs';
 import { BRIDGE_SLAB_DEPTH } from '../../../world/road-surface.mjs';
 import { planBridgeDecks } from '../../../world/bridge-decks.mjs';
-import { MGM_CHANNELIZED_APRONS, MGM_CHANNELIZED_ISLANDS, STRIP_PAVEMENT, WYNN_GATE_APRON, flushStripCorner, hasPavedStripMedian, inWynnGateThroat,
-    isStripChannelizedLeft, isWynnGateMedian, isWynnGateSplit, planStripStreets } from '../../../world/strip-streets.mjs';
-import { inSouthStrip, isSouthStripMedian, isSouthStripMedianOpening, isSouthStripMedianOpeningLane, isSouthStripTurn, junctionOutline,
+import { MGM_CHANNELIZED_APRONS, STRIP_PAVEMENT, WYNN_GATE_APRON, flushStripCorner, hasFlushStripMedian, hasMappedBoulevardMedian, hasPavedStripMedian, inWynnGateThroat, isMappedBoulevardIsland,
+    isStripChannelizedLeft, isWynnGateMedian, isWynnGateSplit, paintFlushStripMedian, planStripStreets, solidLeftTurns } from '../../../world/strip-streets.mjs';
+import { inSouthStrip, isSouthStripMedianOpening, isSouthStripMedianOpeningLane, isSouthStripTurn, junctionOutline,
     roundSouthStripRoad } from '../../../world/south-strip-roads.mjs';
 import { finishSouthStripPavement } from '../../../world/south-strip-pavement.mjs';
 import { finishBellagioParis } from '../../../world/bellagio-paris.mjs';
@@ -828,7 +765,7 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
             if (!lane.raw) continue;
             for (const run of departures(lane.line, lane.raw, lane.width / 2))surfaceFor(e).at(run[0][0], run[0][1]).ribbon(run, -lane.width / 2 - 0.3, lane.width / 2 + 0.3, 0);
         }
-        if (!e.internal && e.oneway && (e.cls === 'arterial' || e.cls === 'collector' || e.cls === 'local' && e.way.name) && !isLink && e.ref.length > 5) {
+        if (!e.internal && e.oneway && (e.cls === 'arterial' || e.cls === 'collector' || e.cls === 'local' && e.way.name) && !isLink && e.ref.length > (stripApproach ? 1 : 5)) {
             const startMouth = mouthStart.get(e.id), endMouth = mouthEnd.get(e.id);
             const cut0 = Math.min((stripApproach ? startMouth?.band?.[0] : undefined) ?? startMouth?.clear ?? edgeCut(e, true), e.ref.length / 2);
             const cut1 = Math.min((stripApproach ? endMouth?.band?.[0] : undefined) ?? endMouth?.stop ?? edgeCut(e, false), e.ref.length / 2);
@@ -841,7 +778,9 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
                         const s = offsetStation(e.ref, left, d);
                         return a <= s && s <= b;
                     });
-                    profiles.set(d, joined && !atWelcome(q.x, q.z) && !inWynnGateThroat(q.x, q.z)
+                    const mapped = !air && e.way.name === 'South Las Vegas Boulevard' &&
+                        (hasMappedBoulevardMedian(q.z) || hasFlushStripMedian(q.z));
+                    profiles.set(d, joined && !mapped && !atWelcome(q.x, q.z) && !inWynnGateThroat(q.x, q.z)
                         ? medianProfileAt(e, q.x, q.z, q.hx, q.hz, q.y, stripApproach || e.rampJoin) : undefined);
                 }
                 return profiles.get(d);
@@ -941,10 +880,6 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
                 // Non-Strip divided roads still fill the asphalt apron here; Strip approaches already emitted
                 // their full-length medianApron above.
                 if (!air && !stripApproach) ribbonY(surface.at(x, z), {pts: opposite, y: heights}, {pts, y: heights}, null);
-                // South of Reno Ave (z >= 2112), mapped OSM isSouthStripMedian polygons define the raised
-                // islands and exact median openings; north of Reno Ave (z < 2112), keep procedural medians.
-                const midZ = pts[pts.length >> 1][1];
-                if (e.southStrip && e.way.name === 'South Las Vegas Boulevard' && midZ >= 2112 && midZ <= 3345) continue;
                 for (let start = 0; start < pts.length - 1; start++){
                     if (!crowns[start]) continue;
                     let end = start + 1;
@@ -1057,7 +992,10 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
             if (stripApproach) {
                 const only = (t, m)=>!!t && t.length === 1 && t[0] === m;
                 const turnDiv = only(e.turns[i - 1], 'left') && !only(e.turns[i], 'left') || only(e.turns[i], 'right') && !only(e.turns[i - 1], 'right');
-                const solidTail = turnDiv ? Math.min(28, Math.max(0, (a1 - a0) * 0.72)) : 0;
+                // A left pocket keeps its solid line from where it opens to the stop line, across way splits.
+                const pocket = only(e.turns[i - 1], 'left') && (turnDiv || solidLeftTurns(e.way));
+                const opens = pocket && e.jointStart && !e.joinAcross ? Math.min(10, e.taperStart * 0.5) : 0;
+                const solidTail = pocket ? a1 - a0 - opens : turnDiv ? Math.min(28, Math.max(0, (a1 - a0) * 0.72)) : 0;
                 const dashEnd = Math.max(a0, a1 - solidTail);
                 // Crisp Apple Maps dashes along Strip approaches; solid channelizing lines only on dedicated turn pockets.
                 for (const [d0, d1] of dashRuns(a0, dashEnd, 2.2, 4.8, dashStart.get(e.id) ?? 0)){
@@ -1382,7 +1320,7 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
     }
     // At the Strip use the mapped island footprints. They stay continuous
     // through way splits and stop at the actual median opening.
-    for (const area of data.areas.filter(isSouthStripMedian)) {
+    for (const area of data.areas.filter(isMappedBoulevardIsland)) {
         const {pts: ring} = roundSouthStripRoad(area.pts, area.pts.map(()=>0), true);
         const [x, z] = ring[0];
         medianPlanting.at(x, z).polygon(ring, WALK_HEIGHT + 0.012);
@@ -1405,7 +1343,6 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
     }
     medianApron.at(...WYNN_GATE_APRON[0]).polygon(WYNN_GATE_APRON, 0);
     for (const apron of MGM_CHANNELIZED_APRONS) medianApron.at(...apron[0]).polygon(apron, 0);
-    for (const island of MGM_CHANNELIZED_ISLANDS) medians.at(...island[0]).polygon(island, WALK_HEIGHT);
     for (const [id, r] of setback){
         const node = g.nodes.get(id);
         const ix = plan.intersectionAt(id);
@@ -1453,6 +1390,8 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
             if (e.cls !== 'service') hasNonService = true;
             if (surfaceFor(e) !== freeway) freewayOnly = false;
         }
+        // A pad between two service drives keeps the drives' own surface, so no patch shows.
+        if (connected.every(ei=>g.edges[ei].cls === 'service')) surf = service;
         // The raised approach ribbons already cover sloped decks. Never emit a flat horizontal pad
         // across an inclined viaduct split (causes slicing cliff steps).
         const raised = air || node.y > ELEV;
@@ -1864,6 +1803,10 @@ export async function buildRoads(data, g, valetZones = [], plan = planIntersecti
     finishBellagioDrivePavement({ major, asphalt, service, slipPavement, sidewalk, concreteMedians,
         medians, medianPaving, medianPlanting, frontagePlanting, curb, curbFaces, paint, paintDim, paintYellow });
     finishBellagioParis(ground, g);
+    paintFlushStripMedian(paintYellow);
+    await finishLanePavement(ground, g, {
+        sample, pause, corners: cornerFillets(g),
+    });
     const clippedPlanting = surfaceMask(medianPlanting), otherMedians = surfaceMask(medians);
     const concreteMask = surfaceMask(concreteMedians), pavingMask = surfaceMask(medianPaving);
     const majorMask = surfaceMask(major), apronMask = surfaceMask(medianApron), slipMask = surfaceMask(slipPavement);

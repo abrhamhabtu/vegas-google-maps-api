@@ -286,6 +286,7 @@ export class Fleet {
         if (!start.length) return null;
         return planPath(this.g, this.idx, {
             from: start,
+            at: [car.x, car.z],
             goal: arrivesAt(this.g, to),
             heur: [
                 to.x,

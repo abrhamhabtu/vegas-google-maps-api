@@ -1,4 +1,4 @@
-/** Las Vegas Strip with a Google raster basemap and an OpenStreetMap-based 3D road and vehicle model. */
+/** Las Vegas Strip with a local 3D street network and optional Google raster layers. */
 
 const MGM_BRUNO_MARS_INTERSECTION = { lat: 36.10305, lng: -115.17275 }; // Exact view from the user's Google Maps screenshot
 const VEGAS_STRIP_CENTER = { lat: 36.1127, lng: -115.1735 };
@@ -116,10 +116,8 @@ function initApp() {
   window.setupMapChrome({ getMap: () => glMap, getLayer: () => threeStripLayer });
 }
 
-// Google's own POI pins, vector roads, transit lines/icons, and flat building shapes fight
-// the 3D city & street network drawn on top (bleeding light-blue road/path lines beside 3D
-// sidewalks, medians, and plazas). Strip them from the active ground tiles so only clean
-// land and water remain underneath our 3D world.
+// Keep the overview backdrop quiet. The close-up map uses local ground and area
+// polygons because raster styling cannot reliably hide baked-in roads and paths.
 const GOOGLE_GROUND_STYLE = "&apistyle=" + encodeURIComponent(
   "s.t:1|s.e:l|p.v:off,s.t:2|p.v:off,s.t:3|p.v:off,s.t:4|p.v:off,s.t:5|s.e:l|p.v:off,s.t:6|s.e:l|p.v:off,s.t:81|p.v:off"
 );
@@ -130,23 +128,30 @@ const GOOGLE_FALLBACK_ROADMAP_STYLE = "&apistyle=" + encodeURIComponent(
 
 function syncBasemapLayers() {
   if (!glMap) return;
-  const show3DStreets = !threeStripLayer || threeStripLayer.areStreetsVisible?.() !== false;
-  if (glMap.getLayer("google-satellite-layer")) {
-    glMap.setLayoutProperty("google-satellite-layer", "visibility", isSatelliteView ? "visible" : "none");
-  }
-  if (glMap.getLayer("google-roadmap-layer")) {
-    glMap.setLayoutProperty("google-roadmap-layer", "visibility", !isSatelliteView && show3DStreets ? "visible" : "none");
-  }
-  if (glMap.getLayer("google-roadmap-streets-layer")) {
-    glMap.setLayoutProperty("google-roadmap-streets-layer", "visibility", !isSatelliteView && !show3DStreets ? "visible" : "none");
-  }
+  const center = glMap.getCenter();
+  const inModeledCity = center.lat > 36.065 && center.lat < 36.185 && center.lng > -115.215 && center.lng < -115.122;
+  const show3DStreets = Boolean(threeStripLayer?.areStreetsVisible());
+  const localGround = show3DStreets && inModeledCity && glMap.getZoom() >= 14.5 && !isSatelliteView;
+  const toggle = (id, show) => {
+    const visibility = show ? "visible" : "none";
+    if (glMap.getLayer(id) && glMap.getLayoutProperty(id, "visibility") !== visibility) {
+      glMap.setLayoutProperty(id, "visibility", visibility);
+    }
+  };
+  toggle("google-satellite-layer", isSatelliteView);
+  toggle("google-roadmap-layer", !isSatelliteView && show3DStreets && !localGround);
+  toggle("google-roadmap-streets-layer", !isSatelliteView && !show3DStreets);
+  threeStripLayer?.setLandCoverVisible(localGround);
 }
 window.syncVegasBasemapLayers = syncBasemapLayers;
 
 function initWebGLVegasMap() {
+  const container = document.getElementById("map-gl");
+  const pixelBudgetRatio = Math.sqrt(3_000_000 / Math.max(1, container.clientWidth * container.clientHeight));
+  const pixelRatio = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, pixelBudgetRatio));
   // Open on the central Strip; Street lanes still jumps to the original MGM intersection.
   glMap = new maplibregl.Map({
-    container: "map-gl",
+    container,
     style: { version: 8, sources: {}, layers: [{ id: 'map-background', type: 'background', paint: { 'background-color': '#f5f1e6' } }] },
     attributionControl: { compact: true, customAttribution: '3D data © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>' },
     center: [-115.1744, 36.1128],
@@ -155,8 +160,7 @@ function initWebGLVegasMap() {
     bearing: -12,
     maxZoom: 23.5,
     antialias: true,
-    // Phones render at up to 3x; 2x looks identical on a moving 3D map and costs half the pixels.
-    pixelRatio: Math.min(window.devicePixelRatio || 1, matchMedia("(max-width: 720px), (pointer: coarse)").matches ? 2 : 2.5),
+    pixelRatio,
     fadeDuration: 0,
     maxPitch: 82,
     transformCameraUpdate: () => ({ elevation: threeStripLayer?.getFollowElevation?.() || 0 }),
@@ -174,9 +178,7 @@ function initWebGLVegasMap() {
   });
 
   glMap.on("load", () => {
-    // Google raster layers are the only ground map. Buildings come from the
-    // consolidated footprint snapshot, so no streamed vector masses can duplicate them.
-    // Google supplies the rendered backdrop. The 3D street layer and fleet read the local lane graph.
+    // Google supplies the overview, satellite and fallback road layers.
     glMap.addSource("google-roadmap-lanes", {
       type: "raster",
       tiles: [
@@ -229,7 +231,7 @@ function initWebGLVegasMap() {
         type: "raster",
         source: "google-roadmap-lanes",
         layout: {
-          visibility: isSatelliteView ? "none" : "visible",
+          visibility: "none",
         },
         paint: {
           "raster-fade-duration": 0,
@@ -317,6 +319,8 @@ function initWebGLVegasMap() {
       threeStripLayer = window.createVegasThreeLayer();
       glMap.addLayer(threeStripLayer);
     }
+    syncBasemapLayers();
+    glMap.on('moveend', syncBasemapLayers);
 
     // 6. Render interactive Landmark badges
     if (!window.VEGAS_ROAD_WORLD_ENABLED) renderLandmarkMarkers();
@@ -348,17 +352,18 @@ function renderLandmarkMarkers() {
 
 const standardPadding = { top: 0, right: 0, bottom: 0, left: 0 };
 
-function flyToLocation(lat, lng, zoom = 17.0, tilt = 60, heading = 0, topPadding = 0) {
+function flyToLocation(lat, lng, zoom = 17.0, tilt = 60, heading = 0, topPadding = 0, immediate = false) {
   if (glMap) {
     threeStripLayer?.stopFollowing?.();
-    glMap.flyTo({
+    const camera = {
       center: [lng, lat],
-      zoom: zoom,
+      zoom,
       pitch: tilt,
       bearing: heading,
       padding: { ...standardPadding, top: topPadding },
-      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1300,
-    });
+    };
+    if (immediate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) glMap.jumpTo(camera);
+    else glMap.flyTo({ ...camera, duration: 1300 });
   }
 }
 
@@ -709,7 +714,7 @@ function setupUIHandlers() {
         document.getElementById("mode-lanes-btn").classList.remove("active");
       }
       const topPadding = (container?.clientHeight ?? 0) * Number(chip.dataset.topPadding ?? 0);
-      flyToLocation(lat, lng, zoom + zoomAdjustment, tilt, heading, topPadding);
+      flyToLocation(lat, lng, zoom + zoomAdjustment, tilt, heading, topPadding, document.body.classList.contains("booting"));
     });
   });
 

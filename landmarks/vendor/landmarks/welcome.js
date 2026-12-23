@@ -1,850 +1,320 @@
-// Adapted from abrhamhabtu/vegas-strip-v2; see landmarks/PROVENANCE.md.
-// Rebuilt to authentic 1959 Betty Willis Welcome to Fabulous Las Vegas Sign fidelity
-// with real-life desert rock planter, visitor photo plaza, safety bollards, and solar canopies.
+// Cabinet proportions and lettering follow the front and rear National Register photographs:
+// https://npgallery.nps.gov/AssetDetail/NRIS/09000284 . Local axes are east, up, south in metres.
 const THREE = window.THREE;
 import { latLonToXZ } from '../core/data.js';
 import { theme } from '../core/theme.js';
-import { ORIGIN } from '../places.js';
-import { nightAura, sheen } from './sheen.js';
+import { ORIGIN, SIGN_LATLON } from '../places.js';
+import { bakeStatic } from './bake.js';
 export { SIGN_LATLON } from '../places.js';
-import { SIGN_LATLON } from '../places.js';
 
-function makeRoundedShape(pts, radii) {
-    const shape = new THREE.Shape();
-    const n = pts.length;
-    for (let i = 0; i < n; i++) {
-        const prev = pts[(i + n - 1) % n];
-        const curr = pts[i];
-        const next = pts[(i + 1) % n];
-        const v1x = prev[0] - curr[0], v1y = prev[1] - curr[1];
-        const v2x = next[0] - curr[0], v2y = next[1] - curr[1];
-        const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
-        const rad = Array.isArray(radii) ? radii[i] : radii;
-        const r = Math.min(rad, l1 * 0.42, l2 * 0.42);
-        const p1x = curr[0] + (v1x / l1) * r, p1y = curr[1] + (v1y / l1) * r;
-        const p2x = curr[0] + (v2x / l2) * r, p2y = curr[1] + (v2y / l2) * r;
-        if (i === 0) shape.moveTo(p1x, p1y);
-        else shape.lineTo(p1x, p1y);
-        shape.quadraticCurveTo(curr[0], curr[1], p2x, p2y);
-    }
-    shape.closePath();
-    return shape;
+const HALF_WIDTH = 3.05, HALF_HEIGHT = 1.50, CENTER_Y = 4.61;
+const RED = '#d72633', BLUE = '#347bb2';
+
+function outline(w, h) {
+    const p = new THREE.Shape();
+    p.moveTo(0, h);
+    p.lineTo(w * .90, h * .32);
+    p.bezierCurveTo(w * 1.035, h * .215, w * 1.035, -h * .215, w * .90, -h * .32);
+    p.lineTo(0, -h);
+    p.lineTo(-w * .90, -h * .32);
+    p.bezierCurveTo(-w * 1.035, -h * .215, -w * 1.035, h * .215, -w * .90, h * .32);
+    p.closePath();
+    return p;
 }
 
-function makeDiamondFaceGeometry(w, h, rTip = 0.17, rApex = 0.24) {
-    const pts = [
-        [-w, 0],
-        [0, h],
-        [w, 0],
-        [0, -h]
-    ];
-    const shape = makeRoundedShape(pts, [rTip, rApex, rTip, rApex]);
-    const geom = new THREE.ShapeGeometry(shape, 18);
-    const pos = geom.attributes.position;
-    const uv = new Float32Array(pos.count * 2);
-    for (let i = 0; i < pos.count; i++) {
-        uv[i * 2] = (pos.getX(i) + w) / (2 * w);
-        uv[i * 2 + 1] = (pos.getY(i) + h) / (2 * h);
-    }
-    geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    return geom;
+function canvasTexture(width, height, draw) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    draw(canvas.getContext('2d'));
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
 }
 
-function makeDiamondTexture(side) {
-    const W = 2048, H = 1024;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const ctx = c.getContext('2d');
-
-    // Warm translucent backlit cream-white acrylic face (authentic 1959 plastic pan)
-    const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.05, W * 0.5, H * 0.5, W * 0.55);
-    bg.addColorStop(0, '#fffdf5');
-    bg.addColorStop(0.7, '#faf5e6');
-    bg.addColorStop(1, '#ede4ce');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle vintage inner pinstripe following the diamond silhouette
+// Paint into measured bounds so browser font metrics cannot push a line through the cabinet.
+function block(ctx, text, x, y, w, h, color, font = 'bold 100px Arial', tracking = 0) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(202, 168, 92, 0.45)';
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.moveTo(W * 0.045, H * 0.5);
-    ctx.lineTo(W * 0.5, H * 0.055);
-    ctx.lineTo(W * 0.955, H * 0.5);
-    ctx.lineTo(W * 0.5, H * 0.945);
-    ctx.closePath();
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    if (side === 'front') {
-        // "TO" — crisp royal-blue sans-serif tucked upper-left of Fabulous
-        ctx.save();
-        ctx.fillStyle = '#1563ad';
-        ctx.font = '800 84px "Helvetica Neue", "Arial Narrow", Arial, sans-serif';
-        ctx.fillText('TO', W * 0.285, H * 0.305);
-        ctx.restore();
-
-        // "Fabulous" — sweeping mid-century cyan-blue Googie brush script
-        ctx.save();
-        ctx.fillStyle = '#0693d9';
-        ctx.font = 'italic 600 186px "Snell Roundhand", "Brush Script MT", "Apple Chancery", Georgia, cursive';
-        ctx.translate(W * 0.535, H * 0.315);
-        ctx.rotate(-0.025);
-        ctx.scale(1.06, 0.96);
-        ctx.fillText('Fabulous', 0, 0);
-        // Subtle mid-century script underline flourish
-        ctx.strokeStyle = '#0693d9';
-        ctx.lineWidth = 10;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-250, 52);
-        ctx.quadraticCurveTo(20, 34, 290, 48);
-        ctx.stroke();
-        ctx.restore();
-
-        // "LAS VEGAS" — iconic tall, bold vivid red Googie sans-serif across center
-        ctx.save();
-        ctx.fillStyle = '#dc1f26';
-        ctx.font = '900 250px "Helvetica Neue", "Arial Black", Impact, Arial, sans-serif';
-        ctx.translate(W * 0.5, H * 0.545);
-        ctx.scale(0.96, 1.06);
-        ctx.fillText('LAS VEGAS', 0, 0);
-        ctx.restore();
-
-        // "NEVADA" — wide-tracked royal-blue sans-serif in lower diamond triangle
-        ctx.save();
-        ctx.fillStyle = '#175ea6';
-        ctx.font = '800 94px "Helvetica Neue", Arial, sans-serif';
-        const nevada = 'NEVADA';
-        const spacing = 74;
-        const startX = W * 0.5 - ((nevada.length - 1) * spacing) * 0.5;
-        for (let i = 0; i < nevada.length; i++) {
-            ctx.fillText(nevada[i], startX + i * spacing, H * 0.748);
+    ctx.font = font;
+    const metrics = ctx.measureText(text);
+    const cap = metrics.actualBoundingBoxAscent;
+    ctx.translate(x, y);
+    ctx.scale(w / (metrics.width + tracking * (text.length - 1)), h / cap);
+    ctx.fillStyle = color;
+    if (tracking) {
+        for (const letter of text) {
+            ctx.fillText(letter, 0, cap);
+            ctx.translate(ctx.measureText(letter).width + tracking, 0);
         }
-        ctx.restore();
     } else {
-        // Back face (facing north toward departing traffic): "Drive CAREFULLY COME BACK SOON"
-        ctx.save();
-        ctx.fillStyle = '#0693d9';
-        ctx.font = 'italic 600 188px "Snell Roundhand", "Brush Script MT", "Apple Chancery", Georgia, cursive';
-        ctx.translate(W * 0.5, H * 0.31);
-        ctx.rotate(-0.02);
-        ctx.fillText('Drive', 0, 0);
-        ctx.restore();
-
-        ctx.save();
-        ctx.fillStyle = '#dc1f26';
-        ctx.font = '900 222px "Helvetica Neue", "Arial Black", Impact, Arial, sans-serif';
-        ctx.translate(W * 0.5, H * 0.545);
-        ctx.scale(0.95, 1.05);
-        ctx.fillText('CAREFULLY', 0, 0);
-        ctx.restore();
-
-        ctx.save();
-        ctx.fillStyle = '#175ea6';
-        ctx.font = '800 76px "Helvetica Neue", Arial, sans-serif';
-        ctx.fillText('COME BACK SOON', W * 0.5, H * 0.742);
-        ctx.restore();
+        ctx.fillText(text, 0, cap);
     }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    return tex;
+    ctx.restore();
 }
 
-function makeSilverDollarTexture(letter) {
-    const S = 256;
-    const c = document.createElement('canvas');
-    c.width = S;
-    c.height = S;
-    const ctx = c.getContext('2d');
-
-    // Bright translucent white backlit silver-dollar disc (authentic real-life look)
-    const g = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.08, S * 0.5, S * 0.5, S * 0.5);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.78, '#faf7ef');
-    g.addColorStop(1, '#e6dfd0');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, S, S);
-
-    if (letter) {
-        // Subtle red neon tube halo + crisp vivid red neon letter
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = '900 162px "Helvetica Neue", "Arial Black", Arial, sans-serif';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(255, 55, 40, 0.42)';
-        ctx.lineWidth = 18;
-        ctx.strokeText(letter, S * 0.5, S * 0.53);
-        ctx.fillStyle = '#e01b24';
-        ctx.fillText(letter, S * 0.5, S * 0.53);
-        // Inner bright neon tube highlight
-        ctx.strokeStyle = 'rgba(255, 150, 120, 0.55)';
-        ctx.lineWidth = 4;
-        ctx.strokeText(letter, S * 0.5, S * 0.53);
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    return tex;
+// The connected brush lettering is drawn in local sign coordinates. This keeps the
+// strokes, high loops and exit swashes the same on phones without a script font.
+function script(ctx, word, x, y, width, height) {
+    const fabulous = 'M3 13 Q23 2 49 6 M27 7 Q21 23 9 43 M11 24 Q26 17 39 20 '
+        + 'M53 22 C44 15 31 32 35 37 C40 43 53 26 57 20 L48 36 Q49 41 59 33 '
+        + 'C71 24 83 4 80 3 C73 0 58 29 59 36 Q65 43 75 29 Q84 17 77 18 Q69 20 69 26 Q72 31 83 26 '
+        + 'L94 20 L84 35 Q81 43 91 36 Q99 30 106 20 L98 35 Q99 42 109 32 '
+        + 'C121 21 133 2 129 3 C121 3 108 30 109 35 Q111 42 123 30 '
+        + 'C131 16 143 16 139 24 C136 32 125 42 122 35 Q121 31 129 24 Q137 28 147 21 '
+        + 'L155 20 L145 35 Q143 42 152 37 Q161 31 168 20 L160 35 Q159 42 171 33 '
+        + 'Q179 26 185 18 Q182 25 183 32 Q183 40 172 37 Q186 40 199 34';
+    const comeBack = 'M34 11 C40 -4 17 1 7 19 C-5 43 16 49 34 30 '
+        + 'C44 15 54 17 51 23 C48 32 38 41 35 35 Q33 29 42 22 Q49 27 56 22 '
+        + 'L64 19 L57 37 Q70 19 75 20 Q78 20 70 34 Q85 17 89 21 L81 35 Q81 41 94 31 '
+        + 'C110 22 106 15 98 21 C90 27 86 42 99 37 L111 29 '
+        + 'M126 39 Q137 18 141 7 M130 10 C159 -3 168 6 158 15 Q152 20 140 21 '
+        + 'C165 17 158 39 131 37 M177 22 C168 14 156 32 160 37 C165 42 177 26 181 20 '
+        + 'L173 35 Q173 41 184 33 C190 25 195 16 201 21 Q204 25 197 26 '
+        + 'M195 21 C180 28 178 43 193 37 Q200 34 206 28 L220 4 M202 37 '
+        + 'Q210 22 220 21 Q227 20 210 30 Q215 37 226 37';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(width / (word === 'Fabulous' ? 201 : 228), height / 45);
+    ctx.strokeStyle = BLUE;
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke(new Path2D(word === 'Fabulous' ? fabulous : comeBack));
+    ctx.restore();
 }
 
-function makePaverTexture() {
-    const S = 512;
-    const c = document.createElement('canvas');
-    c.width = S;
-    c.height = S;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#cbbca6';
-    ctx.fillRect(0, 0, S, S);
+function faceTexture(front) {
+    return canvasTexture(1024, 512, ctx => {
+        const enamel = ctx.createLinearGradient(0, 0, 0, 512);
+        enamel.addColorStop(0, '#fffdf7');
+        enamel.addColorStop(.55, '#fffcf9');
+        enamel.addColorStop(1, '#e9e5e1');
+        ctx.fillStyle = enamel;
+        ctx.fillRect(0, 0, 1024, 512);
+        if (front) {
+            block(ctx, 'TO', 218, 152, 71, 35, BLUE, '500 100px Arial');
+            script(ctx, 'Fabulous', 301, 131, 453, 77);
+            block(ctx, 'LAS VEGAS', 118, 219, 788, 112, RED, '900 100px "Arial Black", Arial');
+            block(ctx, 'NEVADA', 346, 358, 332, 38, BLUE, 'bold 100px Arial', 28);
+        } else {
+            block(ctx, 'DRIVE', 348, 68, 328, 80, RED);
+            block(ctx, 'CAREFULLY', 90, 166, 844, 113, RED);
+            script(ctx, 'Come Back', 205, 285, 612, 89);
+            block(ctx, 'SOON', 365, 393, 294, 49, BLUE, 'italic bold 100px Arial', 7);
+        }
+    });
+}
 
-    const rows = 16, cols = 8;
-    const rw = S / cols, rh = S / rows;
-    for (let r = 0; r < rows; r++) {
-        const offset = (r % 2) * (rw * 0.5);
-        for (let col = -1; col <= cols; col++) {
-            const x = col * rw + offset;
-            const y = r * rh;
-            const h = Math.sin(r * 19.3 + col * 37.1) * 0.5 + 0.5;
-            const shade = h < 0.35 ? '#c6a98c' : h < 0.7 ? '#d3c2aa' : '#be9d80';
-            ctx.fillStyle = shade;
-            ctx.fillRect(x + 2, y + 2, rw - 4, rh - 4);
+function coinAtlas(neon) {
+    const size = 128;
+    return canvasTexture(1024, size, ctx => {
+        const tube = (r, stroke, weight) => {
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = weight;
+            ctx.stroke();
+        };
+        [...'WELCOME'].forEach((letter, index) => {
+            ctx.save();
+            ctx.translate(index * size + 64, 64);
+            const silver = ctx.createLinearGradient(-36, -48, 42, 45);
+            silver.addColorStop(0, '#a2aab1');
+            silver.addColorStop(.42, '#f2f3ed');
+            silver.addColorStop(1, '#a1a5a5');
+            ctx.fillStyle = neon ? '#141a25' : silver;
+            ctx.fillRect(-64, -64, size, size);
+            if (!neon) {
+                for (let j = 0; j < 52; ++j) {
+                    ctx.save();
+                    ctx.rotate(j * Math.PI * 2 / 52);
+                    ctx.fillStyle = '#747e82';
+                    ctx.fillRect(-1, -62, 1.8, 4.0);
+                    ctx.restore();
+                }
+                // Shallow coin relief stays behind the red lettering in daylight.
+                ctx.strokeStyle = 'rgba(94, 110, 121, .32)';
+                ctx.lineWidth = 1.6;
+                ctx.stroke(new Path2D('M-27 31 Q-16 26 -18 14 Q-29 5 -30 -9 Q-33 -35 -10 -39 Q4 -45 17 -32 Q27 -28 23 -14 L27 -6 L21 -4 L21 3 L15 6 Q11 14 2 12 Q1 23 20 29 L31 36 M-23 -23 Q-13 -35 1 -33 Q10 -34 17 -28 M-26 -16 Q-10 -26 3 -24'));
+            }
+            tube(54, neon ? '#b9d9ff' : '#fff9e9', 4);
+            tube(54, '#ffffff', 1.5);
+            ctx.font = '500 75px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'alphabetic';
+            const cap = ctx.measureText(letter).actualBoundingBoxAscent;
+            ctx.lineWidth = 4.5;
+            ctx.strokeStyle = neon ? '#ff644a' : '#a52721';
+            ctx.strokeText(letter, 0, cap / 2);
+            ctx.fillStyle = neon ? '#ffc89c' : '#e54b39';
+            ctx.fillText(letter, 0, cap / 2);
+            ctx.restore();
+        });
+    });
+}
+
+function mesh(group, geometry, material, x = 0, y = 0, z = 0) {
+    const obj = new THREE.Mesh(geometry, material);
+    obj.position.set(x, y, z);
+    group.add(obj);
+    return obj;
+}
+
+function addSign(group) {
+    const gold = new THREE.MeshPhongMaterial({ color: '#ffcf68', emissive: '#cf9a39', emissiveIntensity: .27, specular: '#705a32' });
+    const blue = new THREE.MeshPhongMaterial({ color: '#2889d2', emissive: '#104771', specular: '#4388a2' });
+    const red = new THREE.MeshPhongMaterial({ color: '#e14122', emissive: '#7d200e' });
+    const silver = new THREE.MeshPhongMaterial({ color: '#b8c0c0', specular: '#aaaaaa' });
+    const frontZ = .22;
+
+    const profile = outline(HALF_WIDTH, HALF_HEIGHT);
+    const cabinet = new THREE.ExtrudeGeometry(profile, { depth: 2 * frontZ, bevelEnabled: false });
+    mesh(group, cabinet, gold, 0, CENTER_Y, -frontZ);
+    const fw = HALF_WIDTH - .08, fh = HALF_HEIGHT - .077;
+    const face = new THREE.ShapeGeometry(outline(fw, fh));
+    const uv = face.getAttribute('uv'), p = face.getAttribute('position');
+    for (let i = 0; i < p.count; ++i) uv.setXY(i, .5 + p.getX(i) / (2 * fw), .5 + p.getY(i) / (2 * fh));
+    const acrylic = [true, false].map(front => {
+        const map = faceTexture(front);
+        const material = new THREE.MeshLambertMaterial({ map, emissive: '#ffffff', emissiveMap: map });
+        mesh(group, face, material, 0, CENTER_Y, front ? frontZ + .012 : -frontZ - .012).rotation.y = front ? 0 : Math.PI;
+        return material;
+    });
+
+    const postLeft = -1.73, postRight = -.40, frameTop = 7.33;
+    const postWidth = .31;
+    const post = new THREE.BoxGeometry(postWidth, frameTop, .245);
+    for (const x of [postLeft, postRight]) mesh(group, post, blue, x, frameTop * .5);
+    mesh(group, new THREE.BoxGeometry(.18, .32, .115), blue, postLeft - .055, 1.08, .145);
+    mesh(group, new THREE.CylinderGeometry(.016, .016, 5.8, 6), blue, postLeft - .17, 4.22, .02);
+    const frameWidth = postRight - postLeft + postWidth;
+    const starX = (postLeft + postRight) * .5, starY = 6.64;
+    mesh(group, new THREE.BoxGeometry(frameWidth, .25, .245), blue, starX, frameTop - .125);
+
+    // The four long red rays wrap around the blue frame. Their yellow neon
+    // outline stands proud of the metal and is visible from both approaches.
+    const star = new THREE.Shape();
+    const points = [];
+    for (let i = 0; i < 16; ++i) {
+        const angle = i * Math.PI / 8;
+        const r = i % 2 ? .171 : i % 4 ? .64 : (i % 8 ? .90 : .98);
+        points.push(new THREE.Vector2(r * Math.sin(angle), r * Math.cos(angle)));
+    }
+    star.setFromPoints(points);
+    const redMetal = new THREE.ExtrudeGeometry(star, { depth: .37, bevelEnabled: false });
+    mesh(group, redMetal, red, starX, starY, -.185);
+    const yellow = new THREE.MeshBasicMaterial({ color: '#ffc323' });
+    const pipeRim = new THREE.CurvePath();
+    const tubePts = [];
+    for (let i = 0; i < 8; ++i) {
+        const a = i * Math.PI / 4, r = i % 2 ? .085 : (i % 4 ? .89 : .965);
+        tubePts.push(new THREE.Vector3(Math.sin(a) * r, Math.cos(a) * r, 0));
+    }
+    tubePts.forEach((a, i) => pipeRim.add(new THREE.LineCurve3(a, tubePts[(i + 1) % tubePts.length])));
+    const tubing = new THREE.TubeGeometry(pipeRim, 72, .014, 6, true);
+    for (const z of [-.208, .208]) mesh(group, tubing, yellow, starX, starY, z);
+
+    // These seven silver-dollar cans sit on a straight rail in front of the
+    // south face. Only their backs and brackets project past the north face.
+    const radius = .339, coinY = 5.61, coinZ = .37;
+    const drum = new THREE.CylinderGeometry(radius, radius, .27, 32).rotateX(Math.PI / 2);
+    const chromeRim = new THREE.TorusGeometry(radius - .006, .014, 6, 32);
+    const coins = new THREE.MeshLambertMaterial({
+        map: coinAtlas(false), emissiveMap: coinAtlas(true), emissive: '#ffffff'
+    });
+    mesh(group, new THREE.BoxGeometry(4.1, .12, .17), silver, 0, coinY, .20);
+    for (let i = 0; i < 7; ++i) {
+        const x = (i - 3) * .673;
+        mesh(group, drum, silver, x, coinY, coinZ);
+        mesh(group, new THREE.BoxGeometry(.43, .14, .13), silver, x, coinY, coinZ - .16);
+        mesh(group, chromeRim, silver, x, coinY, coinZ + .138);
+        const circle = new THREE.CircleGeometry(radius - .012, 32);
+        const coinUV = circle.getAttribute('uv');
+        for (let v = 0; v < coinUV.count; ++v) coinUV.setX(v, (i + coinUV.getX(v)) / 8);
+        mesh(group, circle, coins, x, coinY, coinZ + .142);
+    }
+
+    // Bulbs project from the outside edge and follow its rounded ends. Each
+    // phase is one instanced draw; the acrylic and tubing remain steadily lit.
+    const perimeter = outline(HALF_WIDTH + .028, HALF_HEIGHT + .036);
+    const phaseCount = 4, perPhase = 22;
+    const bulb = new THREE.SphereGeometry(.032, 8, 6);
+    const bulbs = [];
+    for (let phase = 0; phase < phaseCount; ++phase) {
+        const material = new THREE.MeshBasicMaterial({ color: '#ffd55f' });
+        const lights = new THREE.InstancedMesh(bulb, material, perPhase * 2);
+        const matrix = new THREE.Matrix4();
+        for (let j = 0; j < perPhase; ++j) {
+            const p = perimeter.getPointAt((j * phaseCount + phase) / (phaseCount * perPhase));
+            lights.setMatrixAt(j, matrix.makeTranslation(p.x, CENTER_Y + p.y, frontZ - .02));
+            lights.setMatrixAt(j + perPhase, matrix.makeTranslation(p.x, CENTER_Y + p.y, -frontZ + .02));
+        }
+        group.add(lights);
+        bulbs.push(material);
+    }
+    const day = new THREE.Color('#f1bf46'), on = new THREE.Color('#fff1a6'), off = new THREE.Color('#bd7c28');
+    return ({ t }) => {
+        const night = theme.uniforms.uNight.value;
+        for (const material of acrylic) material.emissiveIntensity = .43 + night * .73;
+        coins.emissiveIntensity = .22 + night * .94;
+        // Silver itself reflects ambient light; only the neon circles and the letters glow.
+        coins.color.setScalar(1 - .82 * night);
+        red.emissiveIntensity = .21 + night * .38;
+        blue.emissiveIntensity = .36 + night * .30;
+        yellow.color.setRGB(1, .57 + .22 * night, .035 + .13 * night);
+        const darkPhase = Math.floor(t * 7) % phaseCount;
+        bulbs.forEach((material, i) => material.color.copy(day).lerp(i === darkPhase ? off : on, night));
+    };
+}
+
+// The surveyed turf, gravel, walk and parking aisle are already drawn by
+// world/welcome-sign-roads.mjs. A second decorative ground mesh covers the turf.
+function addPlazaFixtures(group) {
+    const metal = new THREE.MeshPhongMaterial({ color: '#aeb7bb' });
+    const dark = new THREE.MeshLambertMaterial({ color: '#333d42' });
+    const cells = canvasTexture(128, 128, ctx => {
+        ctx.fillStyle = '#233a54';
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillStyle = '#798d9b';
+        for (let k = 0; k < 128; k += 16) {
+            ctx.fillRect(k, 0, 1, 128);
+            ctx.fillRect(0, k, 128, 1);
+        }
+    });
+    const silicon = new THREE.MeshLambertMaterial({ map: cells });
+    const mast = new THREE.CylinderGeometry(.12, .17, 3.6, 10);
+    const panel = new THREE.PlaneGeometry(1.54, .96).rotateX(-Math.PI / 2);
+    const deck = new THREE.BoxGeometry(3.20, .095, 3.06);
+    for (const z of [21, 28, 35]) {
+        const tree = new THREE.Group();
+        tree.position.set(2.35, 0, z);
+        group.add(tree);
+        mesh(tree, mast, metal, 0, 1.8);
+        const crown = new THREE.Group();
+        crown.position.y = 4.14;
+        crown.rotation.x = .16;
+        tree.add(crown);
+        mesh(crown, deck, metal);
+        for (const x of [-.79, .79]) {
+            for (const offset of [-1, 0, 1]) mesh(crown, panel, silicon, x, .053, offset);
+            mesh(tree, new THREE.BoxGeometry(.10, .98, .13), metal, x * .42, 3.76).rotation.z = -Math.sign(x) * .65;
         }
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3, 5);
-    tex.anisotropy = 4;
-    return tex;
-}
-
-function makeSolarTexture() {
-    const S = 256;
-    const c = document.createElement('canvas');
-    c.width = S;
-    c.height = S;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#182b47';
-    ctx.fillRect(0, 0, S, S);
-    ctx.strokeStyle = 'rgba(145, 185, 225, 0.38)';
-    ctx.lineWidth = 2;
-    for (let i = 1; i < 8; i++) {
-        ctx.beginPath();
-        ctx.moveTo((i * S) / 8, 0);
-        ctx.lineTo((i * S) / 8, S);
-        ctx.stroke();
-    }
-    for (let j = 1; j < 6; j++) {
-        ctx.beginPath();
-        ctx.moveTo(0, (j * S) / 6);
-        ctx.lineTo(S, (j * S) / 6);
-        ctx.stroke();
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    return tex;
-}
-
-function buildIBeamColumn(height, mat) {
-    const g = new THREE.Group();
-    const flangeW = 0.18, flangeT = 0.032, depth = 0.22, webT = 0.036;
-    const front = new THREE.Mesh(new THREE.BoxGeometry(flangeW, height, flangeT), mat);
-    front.position.set(0, height * 0.5, depth * 0.5 - flangeT * 0.5);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(flangeW, height, flangeT), mat);
-    back.position.set(0, height * 0.5, -depth * 0.5 + flangeT * 0.5);
-    const web = new THREE.Mesh(new THREE.BoxGeometry(webT, height, depth - flangeT * 2), mat);
-    web.position.set(0, height * 0.5, 0);
-    g.add(front, back, web);
-    return g;
-}
-
-function buildAgave(scale, mat) {
-    const g = new THREE.Group();
-    const bladeGeom = new THREE.ConeGeometry(0.09 * scale, 0.62 * scale, 4);
-    bladeGeom.translate(0, 0.31 * scale, 0);
-    for (let ring = 0; ring < 2; ring++) {
-        const count = ring === 0 ? 7 : 5;
-        const tilt = ring === 0 ? 0.95 : 0.45;
-        for (let i = 0; i < count; i++) {
-            const a = (i / count) * Math.PI * 2 + ring * 0.45;
-            const blade = new THREE.Mesh(bladeGeom, mat);
-            blade.rotation.order = 'YXZ';
-            blade.rotation.y = a;
-            blade.rotation.x = tilt;
-            g.add(blade);
-        }
-    }
-    return g;
+    const bollard = new THREE.CylinderGeometry(.055, .065, .86, 10);
+    for (const z of [18, 22.4, 26.8, 31.2, 35.6, 40]) mesh(group, bollard, dark, 4.15, .43, z);
 }
 
 export function welcomeSign(engine) {
-    const [sx, sz] = latLonToXZ(ORIGIN, SIGN_LATLON.lat, SIGN_LATLON.lon);
-    const grp = new THREE.Group();
-    grp.name = 'Welcome sign';
-
-    const WALK_Y = 0.11;
+    const [x, z] = latLonToXZ(ORIGIN, SIGN_LATLON.lat, SIGN_LATLON.lon);
     const site = new THREE.Group();
-    site.position.set(sx, WALK_Y, sz);
-    grp.add(site);
-
-    // ─── 1. AUTHENTIC 1959 BETTY WILLIS SIGN (25 FT = 7.62 m TALL) ──────────
-    const sign = new THREE.Group();
-    site.add(sign);
-
-    const DIAMOND_W = 2.92;     // 5.84 m wide stretched horizontal Googie diamond
-    const DIAMOND_H = 1.48;     // 2.96 m tall apex-to-apex
-    const DIAMOND_Y = 3.92;     // Bottom apex ~2.44 m, top apex ~5.40 m
-    const CABINET_D = 0.40;     // Sheet metal cabinet depth (±0.20, bevel to ±0.22)
-
-    const diamondPts = [
-        [-DIAMOND_W, 0],
-        [0, DIAMOND_H],
-        [DIAMOND_W, 0],
-        [0, -DIAMOND_H]
-    ];
-
-    // Brushed metallic silver-champagne side casing & beveled perimeter channel
-    const casingMat = sheen('#cfc7b4', {
-        refl: 0.42,
-        spec: 1.45,
-        glow: '#ffe6a8',
-        glowK: 0.22,
-        baseGlow: 0.04
-    });
-    const goldTrimMat = sheen('#d4ab53', {
-        refl: 0.48,
-        spec: 1.6,
-        glow: '#ffd573',
-        glowK: 0.45,
-        baseGlow: 0.06
-    });
-    const channelDarkMat = sheen('#7c7361', {
-        refl: 0.25,
-        spec: 0.9
-    });
-
-    // Main extruded diamond cabinet body
-    const outerShape = makeRoundedShape(diamondPts, [0.18, 0.24, 0.18, 0.24]);
-    const cabinetGeom = new THREE.ExtrudeGeometry(outerShape, {
-        depth: CABINET_D,
-        bevelEnabled: true,
-        bevelSize: 0.04,
-        bevelThickness: 0.02,
-        bevelSegments: 2
-    }).translate(0, 0, -CABINET_D * 0.5);
-    const cabinet = new THREE.Mesh(cabinetGeom, casingMat);
-    cabinet.position.y = DIAMOND_Y;
-    sign.add(cabinet);
-
-    // Outer metallic perimeter lip & recessed bulb trough on BOTH front (+z) and back (-z)
-    const rimPath = new THREE.CurvePath();
-    const rimVerts = diamondPts.map(([x, y]) => new THREE.Vector3(x, y + DIAMOND_Y, 0));
-    for (let i = 0; i < rimVerts.length; i++) {
-        rimPath.add(new THREE.LineCurve3(rimVerts[i], rimVerts[(i + 1) % rimVerts.length]));
-    }
-    const outerLip = new THREE.Mesh(new THREE.TubeGeometry(rimPath, 96, 0.064, 8, true), goldTrimMat);
-    for (const zLip of [0.24, -0.24]) {
-        const lip = outerLip.clone();
-        lip.position.z = zLip;
-        sign.add(lip);
-    }
-
-    // Slightly inset metallic bulb-channel backing ring (clean 1.8 cm clearance over cabinet ±0.22)
-    const channelPts = diamondPts.map(([x, y]) => [x * 0.965, y * 0.965]);
-    const channelShape = makeRoundedShape(channelPts, [0.16, 0.22, 0.16, 0.22]);
-    const channelGeom = new THREE.ShapeGeometry(channelShape, 16);
-    for (const zCh of [0.238, -0.238]) {
-        const ch = new THREE.Mesh(channelGeom, channelDarkMat);
-        ch.position.set(0, DIAMOND_Y, zCh);
-        if (zCh < 0) ch.rotation.y = Math.PI;
-        sign.add(ch);
-    }
-
-    // Backlit translucent acrylic diamond faces (Front +z & Back -z) with authentic typography
-    const faceGeom = makeDiamondFaceGeometry(DIAMOND_W * 0.895, DIAMOND_H * 0.885, 0.14, 0.20);
-    const frontMat = sheen('#ffffff', {
-        map: makeDiamondTexture('front'),
-        glow: '#000000',
-        glowK: 0.72,
-        baseGlow: 0.12
-    });
-    const backMat = sheen('#ffffff', {
-        map: makeDiamondTexture('back'),
-        glow: '#000000',
-        glowK: 0.72,
-        baseGlow: 0.12
-    });
-    const frontFace = new THREE.Mesh(faceGeom, frontMat);
-    frontFace.position.set(0, DIAMOND_Y, 0.258);
-    sign.add(frontFace);
-
-    const backFace = new THREE.Mesh(faceGeom, backMat);
-    backFace.position.set(0, DIAMOND_Y, -0.258);
-    backFace.rotation.y = Math.PI;
-    sign.add(backFace);
-
-    // ─── 2. TWIN STRUCTURAL STEEL I-BEAM POLES WITH CROSS-BRACING RUNGS ─────
-    // Authentic off-center left placement (x = -1.28 m and x = -0.40 m, center = -0.84 m)
-    const POLE_L = -1.28;
-    const POLE_R = -0.40;
-    const POLE_CX = (POLE_L + POLE_R) * 0.5;
-    const POLE_H = 7.62; // Exact 25 ft Clark County landmark height
-
-    const steelMat = sheen('#8fa4b5', {
-        refl: 0.34,
-        spec: 1.15,
-        glow: '#9db6cc',
-        glowK: 0.14,
-        baseGlow: 0.03
-    });
-    const steelDarkMat = sheen('#627585', {
-        refl: 0.28,
-        spec: 0.9
-    });
-
-    for (const px of [POLE_L, POLE_R]) {
-        const col = buildIBeamColumn(POLE_H, steelMat);
-        col.position.set(px, 0, -0.02);
-        sign.add(col);
-
-        // Bolted steel anchor base plate + concrete footing pedestal
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.34), steelDarkMat);
-        plate.position.set(px, 0.24, -0.02);
-        sign.add(plate);
-        const footing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.44), sheen('#bdb4a2', { spec: 0.2 }));
-        footing.position.set(px, 0.12, -0.02);
-        sign.add(footing);
-    }
-
-    // Top horizontal steel crossbar joining the twin poles at 25 ft
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(POLE_R - POLE_L + 0.22, 0.18, 0.24), steelMat);
-    topBar.position.set(POLE_CX, POLE_H - 0.09, -0.02);
-    sign.add(topBar);
-
-    // Horizontal steel ladder cross-bracing rungs between the two poles
-    const span = POLE_R - POLE_L - 0.06;
-    const rungGeom = new THREE.BoxGeometry(span, 0.055, 0.09);
-    for (const ry of [0.68, 1.16, 1.64, 2.12, 2.60, 5.44, 5.78]) {
-        const rung = new THREE.Mesh(rungGeom, steelDarkMat);
-        rung.position.set(POLE_CX, ry, -0.02);
-        sign.add(rung);
-    }
-    // Diagonal steel X-brace between lower rungs for authentic structural truss detail
-    const diagLen = Math.hypot(span, 0.96);
-    const diagAngle = Math.atan2(0.96, span);
-    const diagGeom = new THREE.BoxGeometry(diagLen, 0.036, 0.05);
-    for (const sgn of [-1, 1]) {
-        const d = new THREE.Mesh(diagGeom, steelDarkMat);
-        d.position.set(POLE_CX, 1.64, -0.02);
-        d.rotation.z = sgn * diagAngle;
-        sign.add(d);
-    }
-
-    // ─── 3. ICONIC 8-POINT RED-ORANGE STARBURST + 4-POINT YELLOW NEON STAR ──
-    const STAR_Y = 6.62;
-    const redStarShape = new THREE.Shape();
-    for (let i = 0; i < 16; i++) {
-        const a = (i * Math.PI) / 8;
-        let r;
-        if (i % 2 === 1) r = 0.18;          // narrow inner waist
-        else if (i % 4 === 2) r = 0.54;     // 4 diagonal points
-        else if (i === 0 || i === 8) r = 1.00; // tall vertical spikes
-        else r = 0.88;                      // wide horizontal spikes
-        const px = Math.sin(a) * r;
-        const py = Math.cos(a) * r;
-        if (i === 0) redStarShape.moveTo(px, py);
-        else redStarShape.lineTo(px, py);
-    }
-    redStarShape.closePath();
-
-    const redStarMat = sheen('#df3624', {
-        refl: 0.25,
-        spec: 0.9,
-        glow: '#ff4220',
-        glowK: 1.25,
-        baseGlow: 0.18
-    });
-    const redStarMesh = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(redStarShape, {
-            depth: 0.11,
-            bevelEnabled: true,
-            bevelSize: 0.015,
-            bevelThickness: 0.015,
-            bevelSegments: 1
-        }).translate(0, 0, -0.055),
-        redStarMat
-    );
-    redStarMesh.position.set(POLE_CX, STAR_Y, -0.01);
-    sign.add(redStarMesh);
-
-    // Glowing yellow/gold 4-point neon tube star on BOTH front (+z) and back (-z)
-    const goldStarPts = [];
-    for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4;
-        const r = i % 2 === 1 ? 0.12 : (i === 0 || i === 4 ? 0.96 : 0.84);
-        goldStarPts.push(new THREE.Vector3(Math.sin(a) * r, Math.cos(a) * r, 0));
-    }
-    const goldStarPath = new THREE.CurvePath();
-    for (let i = 0; i < goldStarPts.length; i++) {
-        goldStarPath.add(new THREE.LineCurve3(goldStarPts[i], goldStarPts[(i + 1) % goldStarPts.length]));
-    }
-    const goldTubeGeom = new THREE.TubeGeometry(goldStarPath, 64, 0.026, 6, true);
-    const goldFillShape = new THREE.Shape();
-    goldStarPts.forEach((p, i) => (i === 0 ? goldFillShape.moveTo(p.x, p.y) : goldFillShape.lineTo(p.x, p.y)));
-    goldFillShape.closePath();
-    const goldFillGeom = new THREE.ShapeGeometry(goldFillShape);
-
-    const goldNeonMat = new THREE.MeshBasicMaterial({ color: '#ffea54', fog: true });
-    const goldCoreMat = new THREE.MeshBasicMaterial({ color: '#fff49c', fog: true });
-    for (const zSide of [0.09, -0.11]) {
-        const tube = new THREE.Mesh(goldTubeGeom, goldNeonMat);
-        tube.position.set(POLE_CX, STAR_Y, zSide);
-        sign.add(tube);
-
-        const core = new THREE.Mesh(goldFillGeom, goldCoreMat);
-        core.scale.set(0.82, 0.82, 1);
-        core.position.set(POLE_CX, STAR_Y, zSide + (zSide > 0 ? 0.005 : -0.005));
-        if (zSide < 0) core.rotation.y = Math.PI;
-        sign.add(core);
-    }
-
-    // ─── 4. SEVEN WHITE "SILVER DOLLAR" DISCS WITH RED NEON W-E-L-C-O-M-E ───
-    const discDrumMat = sheen('#d2cab8', { refl: 0.42, spec: 1.4 });
-    const discRimMat = sheen('#e8dec8', { refl: 0.48, spec: 1.5, glow: '#fff2cf', glowK: 0.35, baseGlow: 0.05 });
-    const blankBackMat = sheen('#ffffff', {
-        map: makeSilverDollarTexture(null),
-        glow: '#000000',
-        glowK: 0.68,
-        baseGlow: 0.14
-    });
-    const DISC_R = 0.325;
-    const DISC_D = 0.56; // Cleanly proud of diamond cabinet faces (±0.258) with zero clipping
-    const drumGeom = new THREE.CylinderGeometry(DISC_R, DISC_R, DISC_D, 28).rotateX(Math.PI / 2);
-    const rimGeom = new THREE.TorusGeometry(DISC_R, 0.026, 8, 28);
-    const discFaceGeom = new THREE.CircleGeometry(DISC_R - 0.015, 28);
-
-    const welcomeLetters = 'WELCOME';
-    for (let i = 0; i < 7; i++) {
-        const dx = (i - 3) * 0.61;
-        // Arched/chevron placement following the top diamond slope
-        const dy = DIAMOND_Y + DIAMOND_H - 0.06 - Math.abs(i - 3) * 0.255;
-
-        const drum = new THREE.Mesh(drumGeom, discDrumMat);
-        drum.position.set(dx, dy, 0);
-        sign.add(drum);
-
-        for (const zRim of [DISC_D * 0.5, -DISC_D * 0.5]) {
-            const rim = new THREE.Mesh(rimGeom, discRimMat);
-            rim.position.set(dx, dy, zRim);
-            sign.add(rim);
-        }
-
-        // Front (+z): crisp white backlit silver dollar with vivid red neon letter
-        const fMat = sheen('#ffffff', {
-            map: makeSilverDollarTexture(welcomeLetters[i]),
-            glow: '#000000',
-            glowK: 0.78,
-            baseGlow: 0.15
-        });
-        const frontDisc = new THREE.Mesh(discFaceGeom, fMat);
-        frontDisc.position.set(dx, dy, DISC_D * 0.5 + 0.012);
-        sign.add(frontDisc);
-
-        // Back (-z): authentic blank white backlit silver dollar (just like real life)
-        const backDisc = new THREE.Mesh(discFaceGeom, blankBackMat);
-        backDisc.position.set(dx, dy, -DISC_D * 0.5 - 0.012);
-        backDisc.rotation.y = Math.PI;
-        sign.add(backDisc);
-    }
-
-    // ─── 5. CHASING WARM-WHITE / GOLD INCANDESCENT MARQUEE BULBS ────────────
-    const bulbCoords = [];
-    const bulbInset = 0.945;
-    for (let i = 0; i < diamondPts.length; i++) {
-        const a = diamondPts[i];
-        const b = diamondPts[(i + 1) % diamondPts.length];
-        const ax = a[0] * bulbInset, ay = a[1] * bulbInset;
-        const bx = b[0] * bulbInset, by = b[1] * bulbInset;
-        const n = 15;
-        for (let k = 0; k < n; k++) {
-            const t = k / n;
-            bulbCoords.push([
-                ax + (bx - ax) * t,
-                DIAMOND_Y + ay + (by - ay) * t
-            ]);
-        }
-    }
-
-    // 4 phase groups for smooth zero-allocation chasing shimmer around the diamond
-    const PHASES = 4;
-    const phaseMats = [];
-    const bulbGeom = new THREE.SphereGeometry(0.044, 7, 5);
-    const socketGeom = new THREE.CylinderGeometry(0.032, 0.036, 0.028, 7).rotateX(Math.PI / 2);
-    const socketMat = sheen('#8c826d', { refl: 0.3, spec: 0.8 });
-    const sockets = new THREE.InstancedMesh(socketGeom, socketMat, bulbCoords.length * 2);
-    const bm = new THREE.Matrix4();
-
-    const phaseBuckets = Array.from({ length: PHASES }, () => []);
-    bulbCoords.forEach(([x, y], idx) => {
-        sockets.setMatrixAt(idx * 2, bm.makeTranslation(x, y, 0.252));
-        sockets.setMatrixAt(idx * 2 + 1, bm.makeTranslation(x, y, -0.252));
-        phaseBuckets[idx % PHASES].push([x, y]);
-    });
-    sign.add(sockets);
-
-    for (let p = 0; p < PHASES; p++) {
-        const mat = new THREE.MeshBasicMaterial({ color: '#fff1bd', fog: true });
-        phaseMats.push(mat);
-        const pts = phaseBuckets[p];
-        const mesh = new THREE.InstancedMesh(bulbGeom, mat, pts.length * 2);
-        pts.forEach(([x, y], i) => {
-            mesh.setMatrixAt(i * 2, bm.makeTranslation(x, y, 0.278));
-            mesh.setMatrixAt(i * 2 + 1, bm.makeTranslation(x, y, -0.278));
-        });
-        sign.add(mesh);
-    }
-
-    // ─── 6. REAL-LIFE DESERT ROCK PLANTER BED & AGAVES AT SIGN BASE ─────────
-    const concreteCurbMat = sheen('#cfc7b8', { spec: 0.25 });
-    const desertRockMat = sheen('#b89b78', { spec: 0.15 });
-    const boulderMat = sheen('#9e8264', { spec: 0.18 });
-    const agaveMat = sheen('#5b8768', { spec: 0.18 });
-    const agaveBlueMat = sheen('#628a86', { spec: 0.2 });
-
-    // Rounded concrete-curbed planter bed beneath the sign poles (x in [-3.4, +3.4], z in [-1.6, +1.8])
-    const planterPts = [
-        [-3.35, -1.55],
-        [3.35, -1.55],
-        [3.35, 1.75],
-        [-3.35, 1.75]
-    ];
-    const planterOuter = makeRoundedShape(planterPts, 0.72);
-    const planterInnerPts = [
-        [-3.12, -1.32],
-        [3.12, -1.32],
-        [3.12, 1.52],
-        [-3.12, 1.52]
-    ];
-    const planterInner = makeRoundedShape(planterInnerPts, 0.56);
-    planterOuter.holes.push(planterInner);
-
-    // Concrete curb wall around planter
-    const curbGeom = new THREE.ExtrudeGeometry(planterOuter, { depth: 0.24, bevelEnabled: false }).rotateX(Math.PI / 2);
-    const curbMesh = new THREE.Mesh(curbGeom, concreteCurbMat);
-    curbMesh.position.y = 0.24;
-    site.add(curbMesh);
-
-    // Mounded Mojave desert gravel & decorative rock fill inside planter
-    const rockBedGeom = new THREE.ExtrudeGeometry(planterInner, { depth: 0.16, bevelEnabled: false }).rotateX(Math.PI / 2);
-    const rockBed = new THREE.Mesh(rockBedGeom, desertRockMat);
-    rockBed.position.y = 0.17;
-    site.add(rockBed);
-
-    // Decorative desert boulders & Mojave agaves/succulents inside the planter bed
-    const boulderSpecs = [
-        [-2.45, -0.65, 0.42, 0.26, 0.34, 0.4],
-        [-1.95, 0.88, 0.34, 0.22, 0.28, 1.1],
-        [0.45, -0.78, 0.46, 0.28, 0.36, 2.2],
-        [1.95, 0.72, 0.40, 0.25, 0.32, 0.8],
-        [2.55, -0.45, 0.36, 0.24, 0.30, 1.7],
-        [0.95, 0.92, 0.28, 0.18, 0.24, 2.7]
-    ];
-    const rockGeom = new THREE.DodecahedronGeometry(1, 0);
-    for (const [bx, bz, sxB, syB, szB, rot] of boulderSpecs) {
-        const b = new THREE.Mesh(rockGeom, boulderMat);
-        b.scale.set(sxB, syB, szB);
-        b.rotation.set(0.2, rot, 0.15);
-        b.position.set(bx, 0.18 + syB * 0.45, bz);
-        site.add(b);
-    }
-
-    const agaveSpecs = [
-        [-2.55, 0.45, 0.95, agaveBlueMat],
-        [-1.95, -0.82, 0.82, agaveMat],
-        [0.55, 0.65, 0.88, agaveBlueMat],
-        [1.55, -0.65, 0.96, agaveMat],
-        [2.45, 0.35, 0.86, agaveBlueMat]
-    ];
-    for (const [ax, az, sc, mat] of agaveSpecs) {
-        const ag = buildAgave(sc, mat);
-        ag.position.set(ax, 0.16, az);
-        site.add(ag);
-    }
-
-    // Two compact black ground floodlight fixtures aimed up at the sign face
-    const darkMetalMat = sheen('#262a30', { refl: 0.3, spec: 0.8 });
-    const floodLampMat = new THREE.MeshBasicMaterial({ color: '#ffe8a8', fog: true });
-    for (const fx of [-1.45, 1.25]) {
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.18), darkMetalMat);
-        housing.position.set(fx, 0.24, 1.32);
-        housing.rotation.x = -0.55;
-        site.add(housing);
-        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.10), floodLampMat);
-        lens.position.set(fx, 0.28, 1.24);
-        lens.rotation.x = -0.55;
-        site.add(lens);
-    }
-
-    // ─── 7. VISITOR PHOTO VIEWING PAD, PLAZA WALKWAY, BOLLARDS & SOLAR CANOPIES
-    const paverMat = sheen('#ffffff', {
-        map: makePaverTexture(),
-        glow: '#000000',
-        glowK: 0.04,
-        baseGlow: 0.02
-    });
-
-    // Paved brick/concrete photo viewing pad immediately in front (+z) of the sign
-    // Connects cleanly south to the plaza walkway and north crosswalk (z = +44.9)
-    // Strictly inside the safe median footprint (clears SB parking entrance aisle on -x)
-    const plazaPts = [
-        [-3.85, 1.95],
-        [3.65, 1.95],
-        [3.85, 13.2],
-        [4.25, 17.8],
-        [4.35, 43.0],
-        [-1.05, 43.0],
-        [-4.25, 22.8],
-        [-3.85, 13.0]
-    ];
-    const plazaShape = makeRoundedShape(plazaPts, 0.55);
-    const plazaGeom = new THREE.ShapeGeometry(plazaShape, 12).rotateX(Math.PI / 2);
-    // Normalize UVs for crisp paver tiling
-    const pPos = plazaGeom.attributes.position;
-    const pUv = new Float32Array(pPos.count * 2);
-    for (let i = 0; i < pPos.count; i++) {
-        pUv[i * 2] = (pPos.getX(i) + 4.5) / 8.0;
-        pUv[i * 2 + 1] = (pPos.getZ(i) - 1.5) / 14.0;
-    }
-    plazaGeom.setAttribute('uv', new THREE.BufferAttribute(pUv, 2));
-    const plazaMesh = new THREE.Mesh(plazaGeom, paverMat);
-    plazaMesh.position.y = 0.032; // Cleanly above WALK_HEIGHT gravel with zero z-fighting
-    site.add(plazaMesh);
-
-    // Subtle concrete border edging along the photo viewing pad (z = 2.0 to 13.0)
-    const padBorderMat = sheen('#d6cfc0', { spec: 0.2 });
-    const leftEdge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 11.2), padBorderMat);
-    leftEdge.position.set(-3.88, 0.025, 7.55);
-    const rightEdge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 11.2), padBorderMat);
-    rightEdge.position.set(3.75, 0.025, 7.55);
-    site.add(leftEdge, rightEdge);
-
-    // Low black safety bollards & horizontal steel pedestrian fencing along both sides of photo pad
-    const bollardGeom = new THREE.CylinderGeometry(0.055, 0.065, 0.88, 10);
-    const bollardPositions = [];
-    // West edge bollards (along SB Las Vegas Blvd)
-    for (let bz = 2.6; bz <= 12.6; bz += 2.0) bollardPositions.push([-3.75, bz]);
-    // East edge bollards (along NB Las Vegas Blvd)
-    for (let bz = 2.6; bz <= 12.6; bz += 2.0) bollardPositions.push([3.62, bz]);
-    // Plaza walkway east edge bollards
-    for (let bz = 18.0; bz <= 40.0; bz += 4.4) bollardPositions.push([4.15, bz]);
-
-    const bollards = new THREE.InstancedMesh(bollardGeom, darkMetalMat, bollardPositions.length);
-    bollardPositions.forEach(([bx, bz], i) => {
-        bollards.setMatrixAt(i, bm.makeTranslation(bx, 0.44, bz));
-    });
-    site.add(bollards);
-
-    // Low horizontal safety rails linking the photo-pad bollards on west & east sides
-    const railGeom = new THREE.BoxGeometry(0.04, 0.045, 10.0);
-    for (const rx of [-3.75, 3.62]) {
-        for (const ry of [0.42, 0.78]) {
-            const rail = new THREE.Mesh(railGeom, darkMetalMat);
-            rail.position.set(rx, ry, 7.6);
-            site.add(rail);
-        }
-    }
-
-    // Iconic Las Vegas Sign plaza solar-panel shade canopies (3 angled solar trees on east plaza)
-    const solarMat = sheen('#ffffff', {
-        map: makeSolarTexture(),
-        refl: 0.45,
-        spec: 1.5,
-        glow: '#1a365c',
-        glowK: 0.12
-    });
-    const solarFrameMat = sheen('#303640', { refl: 0.35, spec: 1.0 });
-    const canopyPostGeom = new THREE.CylinderGeometry(0.11, 0.14, 3.25, 10);
-    const canopyArmGeom = new THREE.BoxGeometry(0.10, 0.10, 2.3);
-    const canopyPanelGeom = new THREE.BoxGeometry(2.75, 0.07, 2.35);
-
-    for (const cz of [21.0, 28.0, 35.0]) {
-        const canopy = new THREE.Group();
-        canopy.position.set(2.35, 0, cz);
-
-        const post = new THREE.Mesh(canopyPostGeom, solarFrameMat);
-        post.position.y = 1.625;
-        canopy.add(post);
-
-        // Concrete base collar
-        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.30, 0.22, 10), concreteCurbMat);
-        collar.position.y = 0.11;
-        canopy.add(collar);
-
-        // Angled solar panel deck facing slightly south (+z)
-        const deck = new THREE.Group();
-        deck.position.y = 3.25;
-        deck.rotation.x = 0.18;
-
-        const arm = new THREE.Mesh(canopyArmGeom, solarFrameMat);
-        arm.position.y = -0.06;
-        deck.add(arm);
-
-        const frame = new THREE.Mesh(canopyPanelGeom, solarFrameMat);
-        deck.add(frame);
-
-        const cells = new THREE.Mesh(new THREE.PlaneGeometry(2.60, 2.20).rotateX(-Math.PI / 2), solarMat);
-        cells.position.y = 0.04;
-        deck.add(cells);
-
-        canopy.add(deck);
-        site.add(canopy);
-    }
-
-    // Two visitor plaza benches beneath the solar shade canopies
-    const benchWoodMat = sheen('#8c6244', { spec: 0.25 });
-    for (const bz of [24.5, 31.5]) {
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.07, 1.85), benchWoodMat);
-        seat.position.set(2.55, 0.46, bz);
-        site.add(seat);
-        for (const lo of [-0.68, 0.68]) {
-            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.44, 0.08), darkMetalMat);
-            leg.position.set(2.55, 0.22, bz + lo);
-            site.add(leg);
-        }
-    }
-
-    // Warm nighttime ground glow aura beneath the sign & photo pad
-    const glowRing = new THREE.Mesh(
-        new THREE.CircleGeometry(5.2, 32).rotateX(-Math.PI / 2),
-        nightAura('#ffd896', 0.20)
-    );
-    glowRing.position.set(0, 0.06, 1.8);
-    site.add(glowRing);
-
-    // ─── 8. SMOOTH ANIMATION (CHASING MARQUEE BULBS + GOLDEN NEON STAR) ─────
-    engine.animate(sign, (f) => {
-        const n = theme.uniforms.uNight.value;
-        const t = f.t * 4.5;
-        for (let p = 0; p < PHASES; p++) {
-            // Subtle incandescent marquee chase at night; steady warm-gold in Day/Sunset
-            const wave = 0.5 + 0.5 * Math.sin(t - (p * Math.PI * 2) / PHASES);
-            const boost = 1 + n * (0.55 + 0.85 * wave);
-            phaseMats[p].color.setRGB(1.0, 0.93, 0.68).multiplyScalar(boost);
-        }
-        const starBoost = 1 + n * (1.05 + 0.15 * Math.sin(f.t * 3.2));
-        goldNeonMat.color.setRGB(1.0, 0.90, 0.34).multiplyScalar(starBoost);
-        goldCoreMat.color.setRGB(1.0, 0.96, 0.62).multiplyScalar(1 + n * 1.15);
-        floodLampMat.color.setRGB(1.0, 0.91, 0.66).multiplyScalar(0.55 + n * 1.35);
-    });
-
-    return grp;
+    site.name = 'Welcome sign';
+    const illuminate = addSign(site);
+    addPlazaFixtures(site);
+    // Bake before translating to the map, keeping the local model and normals precise.
+    const landmark = bakeStatic(site);
+    landmark.position.set(x, .12, z);
+    illuminate({ t: 0 });
+    engine.animate(landmark, illuminate);
+    return landmark;
 }

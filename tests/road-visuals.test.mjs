@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { arrowMarking, dashRuns, isHighwayBridgeSidewalk, offsetStation, widestClearSpan, zebraBars } from '../world/road-visuals.mjs';
 import { surfaceMask, supportsTree } from '../world/road-planting.mjs';
 import { finishSouthStripPavement } from '../world/south-strip-pavement.mjs';
@@ -21,12 +22,36 @@ import { finishVenetianPalazzoDrivePavement } from '../world/venetian-palazzo-dr
 import { finishMgmDrivePavement } from '../world/mgm-drive-roads.mjs';
 import { finishMandalayDrivePavement } from '../world/mandalay-drive-roads.mjs';
 import { junctionOutline } from '../world/south-strip-roads.mjs';
-import { isSupersededStripSpan, stripLaneCount, stripLaneWidth } from '../world/strip-streets.mjs';
+import { hasMappedBoulevardMedian, isMappedBoulevardIsland, isSupersededStripSpan, stripLaneCount, stripLaneWidth } from '../world/strip-streets.mjs';
 
 globalThis.window = { THREE: {} };
 const { guideClearsCrossing, paintSpans, planCrossingPaint } = await import('../world/road-crossings.mjs');
 const { isPassage } = await import('../landmarks/vendor/map/lanegraph.js');
 const { solveRoadElevations } = await import('../landmarks/vendor/core/data.js');
+
+test('mapped boulevard islands follow the separate turn pockets and leave the intersection openings clear', () => {
+  const { areas } = JSON.parse(readFileSync(new URL('../landmarks/footprints.json', import.meta.url), 'utf8'));
+  const islands = areas.filter(area => area.k === 'park').map(area => ({
+    k: area.k,
+    pts: area.p.filter((_, i) => i % 2 === 0).map((x, i) => [x / 10, area.p[2 * i + 1] / 10]),
+  })).filter(isMappedBoulevardIsland);
+  const widthsAt = z => islands.flatMap(({ pts }) => {
+    const xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [x0, z0] = pts[i], [x1, z1] = pts[(i + 1) % pts.length];
+      if ((z0 > z) !== (z1 > z)) xs.push(x0 + (x1 - x0) * (z - z0) / (z1 - z0));
+    }
+    return xs.length ? [Math.max(...xs) - Math.min(...xs)] : [];
+  });
+  assert.equal(widthsAt(1395).length, 2, 'Bruno Mars has a separate narrow refuge');
+  assert.ok(widthsAt(1040)[0] > 10, 'CityCenter flare');
+  assert.ok(widthsAt(2000)[0] < 3, 'Excalibur divider narrows toward the turn lane');
+  assert.ok(widthsAt(2350)[0] > 4, 'Luxor island');
+  for (const opening of [1080, 1375, 2100, 2520, 2950]) {
+    assert.ok(hasMappedBoulevardMedian(opening));
+    assert.deepEqual(widthsAt(opening), []);
+  }
+});
 
 test('offset markings use the same reference cross section on curves', () => {
   const reference = { length: 20, cum: [0, 10, 20] };
@@ -560,4 +585,18 @@ test('Caesars Palace valet rotary and Paris Arc rotary keep open mouths curb-fre
     assert.equal(inLayer(mandalay, 'curb', x, z), false, `Mandalay curb on asphalt at (${x}, ${z})`);
   }
   assert.equal(inLayer(mandalay, 'medianPlanting', 104.0, 2711.5), true, 'Mandalay Strip splitter planted');
+});
+
+test('valet lookup projects onto the mapped drive and honors the selected way', async () => {
+  const { nearestDrive, projectToDrive } = await import('../landmarks/vendor/map/valetstops.js');
+  const ref = z => ({ pts: [[0, z], [200, z]], cum: [0, 200] });
+  const graph = { edges: [
+    { id: 0, cls: 'service', way: { id: 20 }, lanes: [0], ref: ref(0) },
+    { id: 1, cls: 'service', way: { id: 21 }, lanes: [1], ref: ref(5) },
+  ] };
+  assert.equal(nearestDrive(graph, [137.4, 1]).edge, 0);
+  assert.deepEqual(nearestDrive(graph, [137.4, 1], 10, edge => edge.way.id === 21),
+    { edge: 1, s: 137.4, x: 137.4, z: 5 });
+  assert.equal(nearestDrive(graph, [137.4, 1], 3, edge => edge.way.id === 21), null);
+  assert.equal(projectToDrive(ref(5), 240, 6).s, 200);
 });

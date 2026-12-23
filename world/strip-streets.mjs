@@ -46,7 +46,59 @@ export function stripLaneCount(way) {
 // Calibrated Las Vegas Strip urban arterial lane widths (10.0-10.5 ft on Strip
 // turn-pocket approaches vs 11.5 ft generic arterial default) so carriageways
 // align cleanly with aerial curbs and preserve central dividers.
+// Southbound beside The Cosmopolitan: 5 then 6 lanes between the kerb at x = 116 and the median at
+// x = 136 on the aerial view, about 3.4 m each (estimate).
+const COSMO_SOUTHBOUND = new Set([1036842429, 1033820973, 1436769040]);
+
+// Northbound up to Harmon: the through lanes run straight on while three left-turn lanes open on the
+// median side. Metres from the mapped way to the left edge of its lanes (estimates from the aerial).
+const HARMON_NORTHBOUND = new Map([[421263419, 6.8], [759070568, 16.6], [759070569, 16.5]]);
+export const stripLeftEdge = way => HARMON_NORTHBOUND.get(way.id);
+
+// Turn lanes that open straight off flush pavement instead of widening out of the next lane.
+export const opensFlush = way => way.id === 759070568;
+
+// Solid lines between the left-turn lanes themselves. Other Strip approaches dash them.
+export const solidLeftTurns = way => way.id === 759070568 || way.id === 759070569;
+
+// The median between The Shops at Crystals and Planet Hollywood is flat asphalt with a yellow outline and diagonal bars.
+export const FLUSH_MEDIAN = { west: 130.6, east: 140.75, north: 873.4, south: 988.5 };
+export function hasFlushStripMedian(z) {
+  return z > FLUSH_MEDIAN.north - 6 && z < FLUSH_MEDIAN.south + 2;
+}
+export function paintFlushStripMedian(paint) {
+  const { west, east, north, south } = FLUSH_MEDIAN;
+  // Corners run counter-clockwise from above, like every other marking.
+  const fill = points => {
+    const area = points.reduce((sum, [x, z], i) => {
+      const [u, v] = points[(i + 1) % points.length];
+      return sum + x * v - u * z;
+    }, 0);
+    const ring = area > 0 ? points.slice().reverse() : points;
+    const soup = paint.at(...ring[0]), base = soup.count;
+    for (const [x, z] of ring) soup.vert(x, 0, z);
+    for (let i = 1; i < ring.length - 1; i++) soup.tri(base, base + i, base + i + 1);
+  };
+  const line = 0.075, bar = 0.2, rise = 0.96, spacing = 7.3;
+  for (const x of [west, east]) fill([[x - line, south], [x + line, south], [x + line, north], [x - line, north]]);
+  // Painted nose at the Harmon stop line.
+  const middle = (west + east) / 2, reach = (east - west) / 2;
+  fill(Array.from({ length: 17 }, (_, i) => {
+    const angle = Math.PI * i / 16;
+    return [middle + reach * Math.cos(angle), north - 3.6 * Math.sin(angle)];
+  }));
+  // Bars climb north-east at about 45 degrees.
+  const width = east - west;
+  for (let z = north + rise * width + 0.6; z < south + rise * width; z += spacing) {
+    const from = Math.max(0, (z - south) / rise), start = [west + from, z - from * rise];
+    if (width - from < 1) continue;
+    fill([[start[0], start[1] - bar], [start[0], start[1] + bar], [east, z - width * rise + bar], [east, z - width * rise - bar]]);
+  }
+}
+
 export function stripLaneWidth(way, total, cls, southStrip, stripCorridor) {
+  if (COSMO_SOUTHBOUND.has(way.id)) return 3.4;
+  if (HARMON_NORTHBOUND.has(way.id)) return 3.3;
   if (!southStrip && !stripCorridor) return undefined;
   if (way.w) return undefined;
   if (way.name === stripName || way.name === 'Las Vegas Boulevard South') {
@@ -142,6 +194,8 @@ export function isStripEdge(edge) {
 export function hasPavedStripMedian(edge, x, z) {
   const name = edge.way.name;
   if (name === 'East Flamingo Road' || name === 'West Flamingo Road') return Math.hypot(x - flamingo[0], z - flamingo[1]) < 145;
+  // Bare concrete between The Cosmopolitan and Planet Hollywood.
+  if (name === 'East Harmon Avenue' || name === 'West Harmon Avenue') return x > -100 && x < 260;
   if (name === 'Sands Avenue' || name === 'Spring Mountain Road') return Math.hypot(x - sands[0], z - sands[1]) < 150;
   // Keep S Las Vegas Blvd medians continuously landscaped right up to their
   // smoothly rounded curbed noses instead of abruptly slamming into flat gray wedges.
@@ -156,12 +210,17 @@ export const flushStripCorner = edge => edge.way.id === 277512381 ? sands : unde
 const MGM_LEFT_LINKS = new Set([277512377, 277512378, 1123959362, 423685440, 1419080678]);
 export const isStripChannelizedLeft = edge => MGM_LEFT_LINKS.has(edge.way.id);
 
-// Landscaped median envelopes bracketing the MGM / Bruno Mars diagonal left-turn bays;
-// the Strip corridor CSG pass carves out the exact drivable lanes and rounds acute gore tips.
-export const MGM_CHANNELIZED_ISLANDS = [
-  [[133.0, 1264], [151.0, 1264], [151.0, 1367], [133.0, 1367]],
-  [[132.0, 1385], [151.0, 1385], [151.0, 1494], [132.0, 1494]],
-];
+// These two runs of the boulevard have individually mapped island boundaries
+// and tree rows. The gaps between polygons are turn lanes and median openings.
+// The northern limits coincide with the first vertices of the long through islands.
+export function hasMappedBoulevardMedian(z) {
+  return (z >= 990.2 && z <= 1548.1) || (z >= 1749.9 && z <= 3331.2);
+}
+
+export function isMappedBoulevardIsland(area) {
+  return area.k === 'park' && area.pts.every(([x, z]) =>
+    x >= 130 && x < 159 && hasMappedBoulevardMedian(z));
+}
 
 // Underlying asphalt apron across the MGM / Bruno Mars median zone so rounded
 // island noses and intersection throats never expose hollow base-map voids.
